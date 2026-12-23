@@ -2,13 +2,14 @@
   "name": "project-report-generator",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "Desktop-first Rotaract Project Report Generator with OOXML template mutation, live preview, photo canvas, and Design Mode",
   "engines": {
     "node": ">=20.0.0"
   },
   "scripts": {
     "install:all": "npm install && npm --prefix server install && npm --prefix client install",
-    "sync:template": "node -e \"const fs=require('fs');fs.mkdirSync('client/public',{recursive:true});fs.copyFileSync('assets/Project_Report_Template.docx','client/public/Project_Report_Template.docx');\"",
+    "sync:template": "node --input-type=module -e \"import fs from 'node:fs';fs.mkdirSync('client/public',{recursive:true});fs.copyFileSync('assets/Project_Report_Template.docx','client/public/Project_Report_Template.docx');\"",
     "dev": "npm run sync:template && concurrently \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
     "build:client": "npm run sync:template && npm --prefix client run build",
     "build": "npm run sync:template && npm --prefix server run build && npm --prefix client run build",
