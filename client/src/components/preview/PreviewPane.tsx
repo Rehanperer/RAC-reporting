@@ -264,6 +264,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
   return (
     <aside
       className="preview-pane"
+      data-tour="preview-pane"
       style={widthPx ? { width: widthPx } : { flex: 1, width: '100%', borderLeft: 'none' }}
     >
       <div className="preview-toolbar">

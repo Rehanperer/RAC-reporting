@@ -28,6 +28,7 @@ import {
   LogOut,
   AlertTriangle,
   User,
+  HelpCircle,
 } from 'lucide-react';
 import {
   createDefaultClubDirectory,
@@ -45,6 +46,7 @@ import {
   mergeReportsIntoDirectory,
   runPreSubmissionAudit,
 } from '../../shared/audit';
+import { createSamplePracticeReport } from '../../shared/sampleReport';
 import {
   deleteReport,
   deleteTemplatePreset,
@@ -75,6 +77,12 @@ import {
   type SessionInfo,
 } from './api/cloud';
 import { ClubLoginScreen } from './components/auth/ClubLoginScreen';
+import {
+  HelpGuideModal,
+  InteractiveTourOverlay,
+  OnboardingWelcomeModal,
+  TOUR_STEPS,
+} from './components/onboarding/InteractiveOnboarding';
 import { FormSections, type SectionId } from './components/form/FormSections';
 import { PhotoSection } from './components/photos/PhotoSection';
 import { DesignRibbon } from './components/design/DesignRibbon';
@@ -217,6 +225,9 @@ export const App: React.FC = () => {
   const [exporting, setExporting] = useState(false);
   const [showReportsModal, setShowReportsModal] = useState(false);
   const [showDirectoryModal, setShowDirectoryModal] = useState(false);
+  const [showWelcomeModal, setShowWelcomeModal] = useState(false);
+  const [showHelpModal, setShowHelpModal] = useState(false);
+  const [tourStep, setTourStep] = useState<number | null>(null);
   const [auditModalState, setAuditModalState] = useState<{ open: boolean; fromExport: boolean }>({
     open: false,
     fromExport: false,
@@ -663,6 +674,100 @@ export const App: React.FC = () => {
     window.addEventListener('mouseup', onUp);
   };
 
+  // Auto-open Welcome onboarding once for first-time members after workspace loads
+  useEffect(() => {
+    if (!activeReport || !session?.authenticated) return;
+    try {
+      const done = localStorage.getItem('rac_onboarding_v1_done');
+      if (!done) {
+        const t = window.setTimeout(() => setShowWelcomeModal(true), 350);
+        return () => window.clearTimeout(t);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeReport, session?.authenticated]);
+
+  const markOnboardingSeen = useCallback(() => {
+    try {
+      localStorage.setItem('rac_onboarding_v1_done', '1');
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const applyTourStep = useCallback((idx: number) => {
+    const safeIdx = Math.max(0, Math.min(TOUR_STEPS.length - 1, idx));
+    const step = TOUR_STEPS[safeIdx];
+    const prep = step.prepare;
+    if (prep) {
+      if (prep.appMode) setAppMode(prep.appMode);
+      if (prep.focusMode !== undefined) setFocusMode(prep.focusMode);
+      if (prep.section) {
+        setActiveSection(prep.section);
+        setDesignActivePage(prep.section as Exclude<DesignPageKey, 'header'>);
+        setExpandedSections((prev) => ({ ...prev, [prep.section!]: true }));
+      }
+      if (prep.needSidebar && window.innerWidth > 720) setSidebarOpen(true);
+      if (prep.needPreview && window.innerWidth > 720) setPreviewOpen(true);
+      if (prep.needInspector && window.innerWidth > 960) setInspectorOpen(true);
+    }
+    setTourStep(safeIdx);
+  }, []);
+
+  const startTourAt = useCallback(
+    (idx = 0) => {
+      markOnboardingSeen();
+      setShowWelcomeModal(false);
+      setShowHelpModal(false);
+      applyTourStep(idx);
+    },
+    [applyTourStep, markOnboardingSeen]
+  );
+
+  const finishTour = useCallback(() => {
+    markOnboardingSeen();
+    setTourStep(null);
+    setAppMode('data');
+    notify('Tour complete! Click "? Guide" anytime to replay or jump to a topic.');
+  }, [markOnboardingSeen, notify]);
+
+  const handleLoadSampleReport = useCallback(
+    async (andStartTour = false) => {
+      const existingSample = reports.find((r) => r.title.startsWith('[Sample]'));
+      if (existingSample) {
+        setActiveReport(existingSample);
+        await setMeta('activeReportId', existingSample.id);
+        setSyncConflict(null);
+        notify('Switched to the Sample Practice Report.');
+        if (andStartTour) startTourAt(0);
+        return;
+      }
+
+      let sample = createSamplePracticeReport(newReportId());
+      if (isCloudMode) {
+        try {
+          sample = await cloudSaveReport(sample, { force: true });
+        } catch (err) {
+          if ((err as Error).message === 'SESSION_EXPIRED') {
+            handleSessionExpired();
+            return;
+          }
+          notify(`Could not save sample report to cloud: ${(err as Error).message}`);
+          return;
+        }
+      }
+      await saveReport(sample);
+      await setMeta('activeReportId', sample.id);
+      setReports((prev) => [sample, ...prev]);
+      setActiveReport(sample);
+      setSyncConflict(null);
+      notify('Loaded Sample Practice Report — feel free to explore Preview, Audit, Design Mode & Export!');
+      if (andStartTour) startTourAt(0);
+    },
+    [handleSessionExpired, isCloudMode, notify, reports, startTourAt]
+  );
+
   // Multi-report CRUD & JSON import/export
   const handleCreateReport = async () => {
     let rep = createEmptyReport(newReportId(), `Project Report ${reports.length + 1}`);
@@ -827,7 +932,39 @@ export const App: React.FC = () => {
             notify(`Welcome, ${nextSession.memberName || 'Member'}!`);
           }}
         />
-        {toast && <div className="toast">{toast}</div>}
+        {/* INTERACTIVE ONBOARDING WELCOME, LIVE SPOTLIGHT TOUR & HELP GUIDE */}
+      {showWelcomeModal && tourStep === null && (
+        <OnboardingWelcomeModal
+          memberName={session.memberName}
+          isCloudMode={isCloudMode}
+          onStartTour={() => startTourAt(0)}
+          onLoadSampleAndTour={() => void handleLoadSampleReport(true)}
+          onDismiss={() => {
+            markOnboardingSeen();
+            setShowWelcomeModal(false);
+          }}
+        />
+      )}
+
+      {tourStep !== null && (
+        <InteractiveTourOverlay
+          stepIndex={tourStep}
+          onStepChange={applyTourStep}
+          onComplete={finishTour}
+          onLoadSample={() => void handleLoadSampleReport(false)}
+          hasSampleLoaded={Boolean(activeReport?.title.startsWith('[Sample]'))}
+        />
+      )}
+
+      {showHelpModal && (
+        <HelpGuideModal
+          onStartTourAt={startTourAt}
+          onLoadSampleReport={() => void handleLoadSampleReport(false)}
+          onClose={() => setShowHelpModal(false)}
+        />
+      )}
+
+      {toast && <div className="toast">{toast}</div>}
       </>
     );
   }
@@ -868,6 +1005,7 @@ export const App: React.FC = () => {
           <button
             type="button"
             className="btn btn-sm"
+            data-tour="report-switcher"
             onClick={() => setShowReportsModal(true)}
             title="Manage saved reports"
           >
@@ -895,6 +1033,7 @@ export const App: React.FC = () => {
           <button
             type="button"
             className="readiness-pill"
+            data-tour="btn-readiness"
             onClick={() => setAuditModalState({ open: true, fromExport: false })}
             title="Open Smart Pre-Submission Audit"
           >
@@ -934,6 +1073,7 @@ export const App: React.FC = () => {
             </button>
             <button
               type="button"
+              data-tour="design-mode-btn"
               className={appMode === 'design' ? 'active' : ''}
               onClick={() => {
                 setFocusMode(false);
@@ -949,6 +1089,15 @@ export const App: React.FC = () => {
           <button
             type="button"
             className="btn btn-sm"
+            onClick={() => setShowHelpModal(true)}
+            title="Interactive Tour, Quick Start Guide & Sample Report"
+          >
+            <HelpCircle size={14} /> Guide
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            data-tour="btn-directory"
             onClick={() => setShowDirectoryModal(true)}
             title="Saved Club Members, Rotaract Clubs & Frequent Partners"
           >
@@ -1062,6 +1211,7 @@ export const App: React.FC = () => {
           <button
             type="button"
             className="btn btn-primary"
+            data-tour="btn-export"
             onClick={handleExportClick}
             disabled={exporting}
             title="Export DOCX (Cmd/Ctrl + E)"
@@ -1088,7 +1238,7 @@ export const App: React.FC = () => {
       <div className="workspace">
         {/* LEFT NAVIGATION (hidden in Focus / Zen mode or collapsed) */}
         {!isZenActive && sidebarOpen && (
-          <nav className="sidebar">
+          <nav className="sidebar" data-tour="sidebar-nav">
             <div className="sidebar-scroll">
               <div className="sidebar-section-label">Report Sections</div>
               {SECTIONS.map((sec) => {
@@ -1275,7 +1425,7 @@ export const App: React.FC = () => {
         ) : (
           <>
             {/* CENTER DATA ENTRY FORM */}
-            <main className="editor-pane">
+            <main className="editor-pane" data-tour="editor-pane">
               {syncConflict && (
                 <div className="conflict-banner" role="alert">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
@@ -1543,6 +1693,38 @@ export const App: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* INTERACTIVE ONBOARDING WELCOME, LIVE SPOTLIGHT TOUR & HELP GUIDE */}
+      {showWelcomeModal && tourStep === null && (
+        <OnboardingWelcomeModal
+          memberName={session.memberName}
+          isCloudMode={isCloudMode}
+          onStartTour={() => startTourAt(0)}
+          onLoadSampleAndTour={() => void handleLoadSampleReport(true)}
+          onDismiss={() => {
+            markOnboardingSeen();
+            setShowWelcomeModal(false);
+          }}
+        />
+      )}
+
+      {tourStep !== null && (
+        <InteractiveTourOverlay
+          stepIndex={tourStep}
+          onStepChange={applyTourStep}
+          onComplete={finishTour}
+          onLoadSample={() => void handleLoadSampleReport(false)}
+          hasSampleLoaded={Boolean(activeReport?.title.startsWith('[Sample]'))}
+        />
+      )}
+
+      {showHelpModal && (
+        <HelpGuideModal
+          onStartTourAt={startTourAt}
+          onLoadSampleReport={() => void handleLoadSampleReport(false)}
+          onClose={() => setShowHelpModal(false)}
+        />
       )}
 
       {toast && <div className="toast">{toast}</div>}
