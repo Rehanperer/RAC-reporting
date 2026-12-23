@@ -17,6 +17,7 @@ import {
   Keyboard,
 } from 'lucide-react';
 import type { SectionId } from '../form/FormSections';
+import { SHORTCUT_GROUPS } from './KeyboardShortcutsModal';
 
 export interface TourStep {
   id: string;
@@ -548,15 +549,16 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
 
           <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, marginBottom: 8 }}>
-              <Keyboard size={14} style={{ color: 'var(--accent)' }} /> Keyboard Shortcuts
+              <Keyboard size={14} style={{ color: 'var(--accent)' }} /> Keyboard Shortcuts (press <code>⌘/Ctrl + /</code> anytime)
             </div>
             <div className="guide-shortcuts-grid">
-              <div><code>⌘ / Ctrl + S</code> Save / Sync now</div>
-              <div><code>⌘ / Ctrl + E</code> Audit &amp; Export DOCX</div>
-              <div><code>⌘ / Ctrl + P</code> Print / Save as PDF</div>
-              <div><code>⌘ / Ctrl + \</code> Toggle Focus Mode</div>
-              <div><code>⌘ / Ctrl + Z</code> Undo in Design Mode</div>
-              <div><code>← / → / Esc</code> Navigate or exit tour</div>
+              {SHORTCUT_GROUPS.flatMap((g) => g.items)
+                .slice(0, 12)
+                .map((sc) => (
+                  <div key={sc.keys}>
+                    <code>{sc.keys}</code> {sc.label}
+                  </div>
+                ))}
             </div>
           </div>
         </div>

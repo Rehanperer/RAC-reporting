@@ -29,6 +29,7 @@ import {
   AlertTriangle,
   User,
   HelpCircle,
+  Keyboard,
 } from 'lucide-react';
 import {
   createDefaultClubDirectory,
@@ -83,6 +84,7 @@ import {
   OnboardingWelcomeModal,
   TOUR_STEPS,
 } from './components/onboarding/InteractiveOnboarding';
+import { KeyboardShortcutsModal } from './components/onboarding/KeyboardShortcutsModal';
 import { FormSections, type SectionId } from './components/form/FormSections';
 import { PhotoSection } from './components/photos/PhotoSection';
 import { DesignRibbon } from './components/design/DesignRibbon';
@@ -227,6 +229,7 @@ export const App: React.FC = () => {
   const [showDirectoryModal, setShowDirectoryModal] = useState(false);
   const [showWelcomeModal, setShowWelcomeModal] = useState(false);
   const [showHelpModal, setShowHelpModal] = useState(false);
+  const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [tourStep, setTourStep] = useState<number | null>(null);
   const [auditModalState, setAuditModalState] = useState<{ open: boolean; fromExport: boolean }>({
     open: false,
@@ -591,35 +594,362 @@ export const App: React.FC = () => {
     }
   }, [audit.mandatoryMissing, audit.qualityWarnings, performDocxExport]);
 
-  // Keyboard shortcuts: Cmd/Ctrl+S, Cmd/Ctrl+E, Cmd/Ctrl+P, Cmd/Ctrl+\, Cmd/Ctrl+Z
+  const handleExportJson = useCallback(() => {
+    if (!activeReport) return;
+    const blob = new Blob([JSON.stringify(activeReport, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(activeReport.title || 'project_report').replace(/\s+/g, '_')}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify('Exported report JSON.');
+  }, [activeReport, notify]);
+
+  const cycleTheme = useCallback(() => {
+    setPreference(preference === 'system' ? 'light' : preference === 'light' ? 'dark' : 'system');
+  }, [preference, setPreference]);
+
+  // Comprehensive power-user keyboard shortcuts (cross-platform macOS Option / Windows Alt + Cmd/Ctrl)
   useEffect(() => {
+    if (!session?.authenticated) return;
+
     const onKeyDown = (e: KeyboardEvent) => {
+      // Let Interactive Tour handle its own Escape / Arrow keys when active
+      if (tourStep !== null) return;
+
+      const target = e.target;
+      const isEditable =
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
       const mod = e.metaKey || e.ctrlKey;
-      if (!mod) return;
-      if (e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        if (activeReport) {
-          void persistReport(activeReport).then(() => notify('Saved locally to browser storage.'));
+
+      // 1. Escape closes modals/popovers or clears Design Mode selection
+      if (e.key === 'Escape') {
+        if (showShortcutsModal) {
+          e.preventDefault();
+          setShowShortcutsModal(false);
+          return;
         }
-      } else if (e.key.toLowerCase() === 'e') {
+        if (showHelpModal) {
+          e.preventDefault();
+          setShowHelpModal(false);
+          return;
+        }
+        if (showDirectoryModal) {
+          e.preventDefault();
+          setShowDirectoryModal(false);
+          return;
+        }
+        if (showReportsModal) {
+          e.preventDefault();
+          setShowReportsModal(false);
+          return;
+        }
+        if (auditModalState.open) {
+          e.preventDefault();
+          setAuditModalState({ open: false, fromExport: false });
+          return;
+        }
+        if (showAccurateModal) {
+          e.preventDefault();
+          setShowAccurateModal(false);
+          return;
+        }
+        if (showMemberMenu) {
+          e.preventDefault();
+          setShowMemberMenu(false);
+          return;
+        }
+        if (appMode === 'design' && designSelection) {
+          e.preventDefault();
+          setDesignSelection(null);
+          return;
+        }
+        return;
+      }
+
+      // 2. Cmd/Ctrl shortcuts (File, Cloud, Export, Focus, Shortcuts Modal, Design Undo/Redo)
+      if (mod && !e.altKey) {
+        const lower = e.key.toLowerCase();
+        if (lower === 's') {
+          e.preventDefault();
+          if (e.shiftKey) {
+            if (isCloudMode) {
+              void loadWorkspaceData('cloud', true);
+            } else {
+              notify('Cloud sync is active when signed into the Shared Club Workspace.');
+            }
+          } else if (activeReport) {
+            void persistReport(activeReport).then(() =>
+              notify(isCloudMode ? 'Synced to Shared Club Workspace.' : 'Saved locally to browser storage.')
+            );
+          }
+          return;
+        }
+        if (lower === 'e') {
+          e.preventDefault();
+          if (e.shiftKey) handleExportJson();
+          else handleExportClick();
+          return;
+        }
+        if (lower === 'p') {
+          e.preventDefault();
+          handlePrintPdf();
+          return;
+        }
+        if (lower === 'k') {
+          e.preventDefault();
+          setShowReportsModal((o) => !o);
+          return;
+        }
+        if (e.key === '\\') {
+          e.preventDefault();
+          setAppMode('data');
+          setFocusMode((f) => !f);
+          return;
+        }
+        if (e.key === '/') {
+          e.preventDefault();
+          setShowShortcutsModal((o) => !o);
+          return;
+        }
+        if (appMode === 'design' && !isEditable) {
+          if (lower === 'z') {
+            e.preventDefault();
+            if (e.shiftKey) handleDesignRedo();
+            else handleDesignUndo();
+            return;
+          }
+          if (lower === 'y') {
+            e.preventDefault();
+            handleDesignRedo();
+            return;
+          }
+        }
+        return;
+      }
+
+      // 3. Alt / Option shortcuts (use e.code so macOS Option+Key works identically to Windows Alt+Key!)
+      if (e.altKey && !mod) {
+        // Alt + 0..9 -> Jump straight to Cover (0), Section 01..08 (1..8), Annual Summary (9)
+        if (/^Digit[0-9]$/.test(e.code)) {
+          const idx = Number(e.code.slice(5));
+          const targetSec = SECTIONS[idx];
+          if (targetSec) {
+            e.preventDefault();
+            setActiveSection(targetSec.id);
+            setDesignActivePage(targetSec.id as Exclude<DesignPageKey, 'header'>);
+            if (targetSec.subItems?.length) {
+              setExpandedSections((prev) => ({ ...prev, [targetSec.id]: true }));
+            }
+          }
+          return;
+        }
+        if (e.code === 'ArrowDown' || e.code === 'ArrowUp') {
+          e.preventDefault();
+          const curIdx = SECTIONS.findIndex((s) => s.id === activeSection);
+          const nextIdx =
+            e.code === 'ArrowDown'
+              ? Math.min(SECTIONS.length - 1, curIdx + 1)
+              : Math.max(0, curIdx - 1);
+          const targetSec = SECTIONS[nextIdx];
+          if (targetSec) {
+            setActiveSection(targetSec.id);
+            setDesignActivePage(targetSec.id as Exclude<DesignPageKey, 'header'>);
+          }
+          return;
+        }
+        if (e.code === 'KeyD') {
+          e.preventDefault();
+          setFocusMode(false);
+          setAppMode((m) => (m === 'data' ? 'design' : 'data'));
+          return;
+        }
+        if (e.code === 'KeyA') {
+          e.preventDefault();
+          setAuditModalState((s) => ({ open: !s.open, fromExport: false }));
+          return;
+        }
+        if (e.code === 'KeyU') {
+          e.preventDefault();
+          setShowDirectoryModal((o) => !o);
+          return;
+        }
+        if (e.code === 'KeyL') {
+          e.preventDefault();
+          setSidebarOpen((o) => !o);
+          return;
+        }
+        if (e.code === 'KeyR') {
+          e.preventDefault();
+          if (appMode === 'design') setInspectorOpen((o) => !o);
+          else setPreviewOpen((o) => !o);
+          return;
+        }
+        if (e.code === 'KeyT') {
+          e.preventDefault();
+          cycleTheme();
+          return;
+        }
+        return;
+      }
+
+      // 4. Single-key shortcuts when NOT typing inside an input/textarea
+      if (isEditable) return;
+
+      if (e.key === '?') {
         e.preventDefault();
-        handleExportClick();
-      } else if (e.key.toLowerCase() === 'p') {
-        e.preventDefault();
-        handlePrintPdf();
-      } else if (e.key === '\\') {
-        e.preventDefault();
-        setAppMode('data');
-        setFocusMode((f) => !f);
-      } else if (appMode === 'design' && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) handleDesignRedo();
-        else handleDesignUndo();
+        setShowShortcutsModal((o) => !o);
+        return;
+      }
+
+      // Design Mode canvas navigation, zoom, delete & arrow-key nudging
+      if (appMode === 'design' && activeReport) {
+        if (e.key === '+' || e.key === '=') {
+          e.preventDefault();
+          setDesignAutoFit(false);
+          setDesignZoom((z) => Math.min(1.4, Math.round((z + 0.1) * 100) / 100));
+          return;
+        }
+        if (e.key === '-') {
+          e.preventDefault();
+          setDesignAutoFit(false);
+          setDesignZoom((z) => Math.max(0.4, Math.round((z - 0.1) * 100) / 100));
+          return;
+        }
+        if (e.key === '0') {
+          e.preventDefault();
+          setDesignAutoFit(true);
+          return;
+        }
+
+        if (designSelection && (e.key === 'Delete' || e.key === 'Backspace')) {
+          e.preventDefault();
+          const d = activeReport.design;
+          if (designSelection.kind === 'textBox') {
+            handleUpdateDesign({
+              ...d,
+              enabled: true,
+              addedTextBoxes: d.addedTextBoxes.filter((b) => b.id !== designSelection.id),
+            });
+            setDesignSelection(null);
+            notify('Deleted text box (⌘/Ctrl+Z to undo).');
+          } else if (designSelection.kind === 'image') {
+            handleUpdateDesign({
+              ...d,
+              enabled: true,
+              addedImages: d.addedImages.filter((im) => im.id !== designSelection.id),
+            });
+            setDesignSelection(null);
+            notify('Deleted inserted image (⌘/Ctrl+Z to undo).');
+          } else if (designSelection.kind === 'customBlock') {
+            handleUpdateDesign({
+              ...d,
+              enabled: true,
+              customBlocks: (d.customBlocks ?? []).filter((b) => b.id !== designSelection.id),
+            });
+            setDesignSelection(null);
+            notify('Deleted custom paragraph (⌘/Ctrl+Z to undo).');
+          } else if (designSelection.kind === 'graphic') {
+            handleUpdateDesign({
+              ...d,
+              enabled: true,
+              [designSelection.key]: { ...d[designSelection.key], visible: false },
+            });
+            setDesignSelection(null);
+            notify('Hidden template graphic (restore in Inspector or ⌘/Ctrl+Z).');
+          }
+          return;
+        }
+
+        if (
+          designSelection &&
+          (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+        ) {
+          const step = e.shiftKey ? 0.05 : 0.125;
+          const dx = e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0;
+          const dy = e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0;
+          const d = activeReport.design;
+          if (designSelection.kind === 'textBox') {
+            e.preventDefault();
+            handleUpdateDesign({
+              ...d,
+              enabled: true,
+              addedTextBoxes: d.addedTextBoxes.map((b) =>
+                b.id === designSelection.id
+                  ? {
+                      ...b,
+                      xIn: Math.max(0, Math.round((b.xIn + dx) * 1000) / 1000),
+                      yIn: Math.max(0, Math.round((b.yIn + dy) * 1000) / 1000),
+                    }
+                  : b
+              ),
+            });
+          } else if (designSelection.kind === 'image') {
+            e.preventDefault();
+            handleUpdateDesign({
+              ...d,
+              enabled: true,
+              addedImages: d.addedImages.map((im) =>
+                im.id === designSelection.id
+                  ? {
+                      ...im,
+                      xIn: Math.max(0, Math.round((im.xIn + dx) * 1000) / 1000),
+                      yIn: Math.max(0, Math.round((im.yIn + dy) * 1000) / 1000),
+                    }
+                  : im
+              ),
+            });
+          } else if (designSelection.kind === 'graphic') {
+            e.preventDefault();
+            const g = d[designSelection.key];
+            handleUpdateDesign({
+              ...d,
+              enabled: true,
+              [designSelection.key]: {
+                ...g,
+                offsetXIn: Math.round((g.offsetXIn + dx) * 1000) / 1000,
+                offsetYIn: Math.round((g.offsetYIn + dy) * 1000) / 1000,
+              },
+            });
+          }
+        }
       }
     };
+
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeReport, appMode, handleDesignRedo, handleDesignUndo, handleExportClick, handlePrintPdf, notify, persistReport]);
+  }, [
+    activeReport,
+    activeSection,
+    appMode,
+    auditModalState.open,
+    cycleTheme,
+    designSelection,
+    handleDesignRedo,
+    handleDesignUndo,
+    handleExportClick,
+    handleExportJson,
+    handlePrintPdf,
+    handleUpdateDesign,
+    isCloudMode,
+    loadWorkspaceData,
+    notify,
+    persistReport,
+    session?.authenticated,
+    showAccurateModal,
+    showDirectoryModal,
+    showHelpModal,
+    showMemberMenu,
+    showReportsModal,
+    showShortcutsModal,
+    tourStep,
+  ]);
 
   // Keep layout panes cleanly clamped & gracefully auto-collapsed across window resizes
   useEffect(() => {
@@ -853,18 +1183,6 @@ export const App: React.FC = () => {
     notify('Report deleted.');
   };
 
-  const handleExportJson = () => {
-    if (!activeReport) return;
-    const blob = new Blob([JSON.stringify(activeReport, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(activeReport.title || 'project_report').replace(/\s+/g, '_')}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    notify('Exported report JSON.');
-  };
-
   const handleImportJson = async (file: File) => {
     try {
       const text = await file.text();
@@ -909,10 +1227,6 @@ export const App: React.FC = () => {
     }
   };
 
-  const cycleTheme = () => {
-    setPreference(preference === 'system' ? 'light' : preference === 'light' ? 'dark' : 'system');
-  };
-
   if (session === null) {
     return (
       <div className="login-shell">
@@ -932,39 +1246,7 @@ export const App: React.FC = () => {
             notify(`Welcome, ${nextSession.memberName || 'Member'}!`);
           }}
         />
-        {/* INTERACTIVE ONBOARDING WELCOME, LIVE SPOTLIGHT TOUR & HELP GUIDE */}
-      {showWelcomeModal && tourStep === null && (
-        <OnboardingWelcomeModal
-          memberName={session.memberName}
-          isCloudMode={isCloudMode}
-          onStartTour={() => startTourAt(0)}
-          onLoadSampleAndTour={() => void handleLoadSampleReport(true)}
-          onDismiss={() => {
-            markOnboardingSeen();
-            setShowWelcomeModal(false);
-          }}
-        />
-      )}
-
-      {tourStep !== null && (
-        <InteractiveTourOverlay
-          stepIndex={tourStep}
-          onStepChange={applyTourStep}
-          onComplete={finishTour}
-          onLoadSample={() => void handleLoadSampleReport(false)}
-          hasSampleLoaded={Boolean(activeReport?.title.startsWith('[Sample]'))}
-        />
-      )}
-
-      {showHelpModal && (
-        <HelpGuideModal
-          onStartTourAt={startTourAt}
-          onLoadSampleReport={() => void handleLoadSampleReport(false)}
-          onClose={() => setShowHelpModal(false)}
-        />
-      )}
-
-      {toast && <div className="toast">{toast}</div>}
+        {toast && <div className="toast">{toast}</div>}
       </>
     );
   }
@@ -1086,6 +1368,14 @@ export const App: React.FC = () => {
         </div>
 
         <div className="topbar-right">
+          <button
+            type="button"
+            className="btn btn-sm btn-icon"
+            onClick={() => setShowShortcutsModal(true)}
+            title="Keyboard Shortcuts (Cmd/Ctrl + / or ?)"
+          >
+            <Keyboard size={14} />
+          </button>
           <button
             type="button"
             className="btn btn-sm"
@@ -1314,15 +1604,31 @@ export const App: React.FC = () => {
                 );
               })}
 
-              <div className="sidebar-section-label" style={{ marginTop: 14 }}>
-                Shortcuts
+              <div className="sidebar-section-label" style={{ marginTop: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>Shortcuts</span>
+                <button
+                  type="button"
+                  onClick={() => setShowShortcutsModal(true)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--accent)',
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    padding: 0,
+                  }}
+                >
+                  View all (?)
+                </button>
               </div>
-              <div style={{ padding: '0 10px', fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.7 }}>
-                <div><code>⌘/Ctrl + S</code> Save now</div>
+              <div style={{ padding: '0 10px', fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.75 }}>
+                <div><code>⌘/Ctrl + S</code> Save / Sync</div>
+                <div><code>⌘/Ctrl + K</code> Switch reports</div>
                 <div><code>⌘/Ctrl + E</code> Export DOCX</div>
-                <div><code>⌘/Ctrl + P</code> Print / PDF</div>
-                <div><code>⌘/Ctrl + \</code> Focus Mode</div>
-                <div><code>⌘/Ctrl + Z</code> Undo (Design)</div>
+                <div><code>Alt + 0–9</code> Jump sections</div>
+                <div><code>Alt + D</code> Design Mode</div>
+                <div><code>⌘/Ctrl + /</code> All shortcuts</div>
               </div>
             </div>
           </nav>
@@ -1725,6 +2031,10 @@ export const App: React.FC = () => {
           onLoadSampleReport={() => void handleLoadSampleReport(false)}
           onClose={() => setShowHelpModal(false)}
         />
+      )}
+
+      {showShortcutsModal && (
+        <KeyboardShortcutsModal onClose={() => setShowShortcutsModal(false)} />
       )}
 
       {toast && <div className="toast">{toast}</div>}
