@@ -2,6 +2,7 @@ import type { ReportData, TemplateMetadata } from '../../../shared/types';
 import { parseTemplateMetadataFromBytes } from '../../../shared/docx/templateParserCore';
 import { generateFilledDocxFromBytes } from '../../../shared/docx/docxFillerCore';
 import { validateDocxBuffer } from '../../../shared/docx/docxValidator';
+import { isBlobUploadEnabled, uploadBlobToCloud } from './cloud';
 
 export interface PreviewRenderResponse {
   engine: 'libreoffice' | 'client-docx-preview';
@@ -25,6 +26,7 @@ const MAX_IMAGE_DIM = 1800;
 let cachedTemplateBytes: Promise<ArrayBuffer> | null = null;
 let backendAvailable: boolean | null = null;
 let backendHasLibreOffice = false;
+const remoteImageDataUrlCache = new Map<string, string>();
 
 function loadStaticTemplateBytes(): Promise<ArrayBuffer> {
   if (!cachedTemplateBytes) {
@@ -50,7 +52,6 @@ function isJsonResponse(res: Response): boolean {
 }
 
 export async function fetchTemplateMetadata(): Promise<TemplateMetadata> {
-  // Try local/self-hosted Node backend first (gives LibreOffice capability flag when installed)
   if (backendAvailable !== false) {
     try {
       const res = await fetch('/api/template/metadata');
@@ -66,7 +67,6 @@ export async function fetchTemplateMetadata(): Promise<TemplateMetadata> {
     }
   }
 
-  // Static hosting / browser-local mode: parse the exact Project_Report_Template.docx directly in-browser
   const templateBytes = await loadStaticTemplateBytes();
   return parseTemplateMetadataFromBytes(templateBytes, {
     libreOfficeAvailable: false,
@@ -74,9 +74,73 @@ export async function fetchTemplateMetadata(): Promise<TemplateMetadata> {
   });
 }
 
+async function urlToDataUrl(url: string): Promise<string> {
+  if (!url || url.startsWith('data:')) return url;
+  const cached = remoteImageDataUrlCache.get(url);
+  if (cached) return cached;
+
+  const res = await fetch(url, { mode: 'cors' });
+  if (!res.ok) {
+    throw new Error(`Could not fetch photo for DOCX export (${res.status})`);
+  }
+  const blob = await res.blob();
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read image bytes.'));
+    reader.readAsDataURL(blob);
+  });
+  remoteImageDataUrlCache.set(url, dataUrl);
+  return dataUrl;
+}
+
+/**
+ * Resolves any Vercel Blob CDN URLs in photos / Design Mode graphics into inline base64 data URLs
+ * right before mutating the DOCX XML so every photo embeds cleanly into word/media/.
+ */
+async function resolveReportMediaToDataUrls(report: ReportData): Promise<ReportData> {
+  const photos = await Promise.all(
+    report.photos.map(async (p) => ({
+      ...p,
+      dataUrl: await urlToDataUrl(p.dataUrl),
+    }))
+  );
+
+  const cov = report.design.coverLogo.replacementDataUrl
+    ? await urlToDataUrl(report.design.coverLogo.replacementDataUrl)
+    : null;
+  const hdr = report.design.headerLogo.replacementDataUrl
+    ? await urlToDataUrl(report.design.headerLogo.replacementDataUrl)
+    : null;
+  const str = report.design.headerStars.replacementDataUrl
+    ? await urlToDataUrl(report.design.headerStars.replacementDataUrl)
+    : null;
+  const addedImages = await Promise.all(
+    (report.design.addedImages ?? []).map(async (im) => ({
+      ...im,
+      dataUrl: await urlToDataUrl(im.dataUrl),
+    }))
+  );
+
+  return {
+    ...report,
+    photos,
+    design: {
+      ...report.design,
+      coverLogo: { ...report.design.coverLogo, replacementDataUrl: cov },
+      headerLogo: { ...report.design.headerLogo, replacementDataUrl: hdr },
+      headerStars: { ...report.design.headerStars, replacementDataUrl: str },
+      addedImages,
+    },
+  };
+}
+
 async function generateDocxInBrowser(report: ReportData): Promise<Uint8Array> {
-  const templateBytes = await loadStaticTemplateBytes();
-  const outBytes = await generateFilledDocxFromBytes(templateBytes, report);
+  const [templateBytes, hydratedReport] = await Promise.all([
+    loadStaticTemplateBytes(),
+    resolveReportMediaToDataUrls(report),
+  ]);
+  const outBytes = await generateFilledDocxFromBytes(templateBytes, hydratedReport);
   const validation = await validateDocxBuffer(outBytes);
   if (!validation.valid) {
     throw new Error(`Generated DOCX failed OOXML validation: ${validation.errors.join('; ')}`);
@@ -85,10 +149,9 @@ async function generateDocxInBrowser(report: ReportData): Promise<Uint8Array> {
 }
 
 export async function exportDocxFile(report: ReportData): Promise<Blob> {
-  // Prefer local Node backend only when reachable and payload is modest; otherwise run the exact same
-  // OOXML mutator right in the browser (zero 4.5 MB cloud payload limit, 100% private, instant).
   if (backendAvailable === true) {
-    const serialized = JSON.stringify(report);
+    const hydrated = await resolveReportMediaToDataUrls(report);
+    const serialized = JSON.stringify(hydrated);
     if (serialized.length < 3_500_000) {
       try {
         const res = await fetch('/api/export/docx', {
@@ -115,13 +178,13 @@ export async function exportDocxFile(report: ReportData): Promise<Blob> {
 }
 
 export async function renderAccuratePreview(report: ReportData): Promise<PreviewRenderResponse> {
-  // Only call the Node backend for Accurate Preview if LibreOffice is actually installed on the host
   if (backendAvailable === true && backendHasLibreOffice) {
     try {
+      const hydrated = await resolveReportMediaToDataUrls(report);
       const res = await fetch('/api/preview/render', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(report),
+        body: JSON.stringify(hydrated),
       });
       if (isJsonResponse(res)) {
         return res.json();
@@ -161,7 +224,6 @@ async function decodeAndCompressInBrowser(
   let cleanup: () => void = () => {};
 
   if (typeof createImageBitmap === 'function') {
-    // createImageBitmap applies EXIF orientation automatically in all modern browsers
     const bitmap = await createImageBitmap(blob);
     width = bitmap.width;
     height = bitmap.height;
@@ -200,14 +262,34 @@ async function decodeAndCompressInBrowser(
     ctx.drawImage(drawSource, 0, 0, targetW, targetH);
 
     const outMime = outputPng ? 'image/png' : 'image/jpeg';
-    const dataUrl = outputPng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.84);
+    const cleanName = fileName.replace(/\.(heic|heif)$/i, '.jpg');
 
+    // In Cloud Workspace mode with Vercel Blob enabled, upload compressed image directly to Vercel Blob CDN!
+    if (isBlobUploadEnabled()) {
+      const outBlob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(
+          (b) => (b ? resolve(b) : reject(new Error('Failed to encode image.'))),
+          outMime,
+          outputPng ? undefined : 0.84
+        );
+      });
+      const blobUrl = await uploadBlobToCloud(outBlob, cleanName);
+      return {
+        dataUrl: blobUrl,
+        mimeType: outMime,
+        naturalWidth: targetW,
+        naturalHeight: targetH,
+        fileName: cleanName,
+      };
+    }
+
+    const dataUrl = outputPng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.84);
     return {
       dataUrl,
       mimeType: outMime,
       naturalWidth: targetW,
       naturalHeight: targetH,
-      fileName: fileName.replace(/\.(heic|heif)$/i, '.jpg'),
+      fileName: cleanName,
     };
   } finally {
     cleanup();
@@ -218,8 +300,6 @@ export async function processImageUpload(
   file: File,
   preserveTransparency = false
 ): Promise<ProcessedImageResponse> {
-  // 1. Standard JPG/PNG/WEBP/GIF: process instantly right in the browser (handles huge DSLR/phone photos
-  //    with EXIF orientation + compression and zero network upload or cloud size limits).
   if (!isHeicFile(file)) {
     try {
       return await decodeAndCompressInBrowser(file, file.name, preserveTransparency);
@@ -228,7 +308,6 @@ export async function processImageUpload(
     }
   }
 
-  // 2. HEIC/HEIF: try local Node backend first if active and under 4 MB, else convert in-browser via heic2any
   if (backendAvailable === true && file.size < 4_000_000) {
     try {
       const form = new FormData();

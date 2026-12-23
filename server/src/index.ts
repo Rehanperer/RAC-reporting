@@ -25,6 +25,10 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
 });
 
+app.get('/api/auth/session', (_req, res) => {
+  res.json({ mode: 'local', authenticated: true });
+});
+
 app.get('/api/template/metadata', async (_req, res) => {
   try {
     const metadata = await getTemplateMetadata();

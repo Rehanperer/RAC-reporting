@@ -242,6 +242,8 @@ export interface ReportData {
   title: string; // internal report name in sidebar
   updatedAt: string;
   createdAt: string;
+  version?: number; // optimistic concurrency version when synced to Neon
+  updatedBy?: string; // member display name who last saved this report
   currency: CurrencyCode;
 
   // Cover & 01 Initial
@@ -311,6 +313,7 @@ export interface SavedTemplatePreset {
   id: string;
   name: string;
   createdAt: string;
+  createdBy?: string;
   design: DesignConfig;
 }
 

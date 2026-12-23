@@ -4,22 +4,26 @@ A desktop-first web application for authoring Rotaract Club Project Reports, wat
 
 ---
 
-## Deploy to Vercel (Recommended — Free Tier Ready)
+## Shared Club Workspace (Neon Postgres + Vercel Blob)
 
-This repository is pre-configured with [`vercel.json`](./vercel.json) so you can deploy straight from GitHub with **zero environment variables, zero database setup, and no 4.5 MB payload limits**:
+This project is deployed on Vercel at **https://rac-reporting.vercel.app** with:
+- **Neon Postgres (`DATABASE_URL`):** Shared project reports (with optimistic version conflict detection and `Last edited by [Name]`), shared Club Directory & Frequent Partners, shared Design Mode templates, and persistent session & rate-limit tables (auto-initialized on first request).
+- **Vercel Blob (`BLOB_READ_WRITE_TOKEN`):** Authenticated direct browser-to-Blob photo uploads so multi-photo reports sync across every device without hitting Vercel's 4.5 MB function payload limit.
+- **Hardened Club Login (`CLUB_PASSCODE` + `SESSION_SECRET`):**
+  - Memory-hard `scrypt` + `crypto.timingSafeEqual` verification (constant-time, no timing or length side-channels).
+  - Persistent Neon-backed brute-force rate limiting (5 fails / 15 min per IP, 10 fails / 60 min lockout, plus global 10-min burst guard) using privacy-preserving HMAC-hashed edge IPs + bot honeypot.
+  - 256-bit random opaque sessions hashed with SHA-256 in Postgres, stored in `__Host-rac_session` (`HttpOnly; Secure; SameSite=Strict; Path=/`) cookies.
+  - Strict `Origin`/`Referer` + `X-Requested-With: RAC-Studio` CSRF enforcement, strict CSP, HSTS, `X-Frame-Options: DENY`, and `Cache-Control: no-store` on all API routes.
+  - **Rotating the passcode next Rotaract year:** Update `CLUB_PASSCODE` in **Vercel Dashboard → Settings → Environment Variables** and redeploy — every old club session is invalidated automatically!
 
-1. Push this repo to GitHub (`https://github.com/Rehanperer/RAC-reporting.git`).
-2. Go to [vercel.com/new](https://vercel.com/new) and import **Rehanperer/RAC-reporting**.
-3. Leave all settings at their defaults (Vercel reads `vercel.json` automatically):
-   - **Install Command:** `npm install && npm --prefix client install`
-   - **Build Command:** `npm run build:client`
-   - **Output Directory:** `client/dist`
-4. Click **Deploy**.
+### Deploy to Vercel (Zero-Config)
 
-### Why It Works Cleanly on Vercel
-- **Zero 4.5 MB limit & 100% Privacy:** The exact same OOXML template-mutation engine (`shared/docx/*`) runs directly in the user's browser against the static `/Project_Report_Template.docx` binary. Reports with 50+ high-res photos export in < 1s without hitting serverless body limits, and club financials, member rosters, and photos never leave the user's computer.
-- **Browser-Native Image & HEIC Handling:** JPG, PNG, and WEBP photos are EXIF-oriented and compressed locally via `createImageBitmap` + `<canvas>`. Apple `.heic`/`.heif` photos are converted locally via a lazy-loaded `heic2any` chunk.
-- **Local IndexedDB Storage:** Multiple saved reports, custom Design Mode templates, and the auto-updating Club Directory & Frequent Partners roster persist privately in browser IndexedDB (no login or server DB required).
+1. Push to GitHub (`https://github.com/Rehanperer/RAC-reporting.git`).
+2. Connect a **Neon Postgres** store + **Vercel Blob** store in **Vercel → Storage**, and set `CLUB_PASSCODE` + `SESSION_SECRET` (sensitive env vars).
+3. Vercel automatically reads [`vercel.json`](./vercel.json) (`installCommand`, `buildCommand: npm run build:client`, `outputDirectory: client/dist`) and deploys both the Vite SPA and the `/api/*` Node.js Functions.
+
+### Offline / Local Mode Fallback
+When running locally without `DATABASE_URL` configured, the app automatically operates in private browser-local IndexedDB mode with zero account required.
 
 ---
 

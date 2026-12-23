@@ -23,6 +23,11 @@ import {
   ShieldCheck,
   PanelLeft,
   PanelRight,
+  Cloud,
+  RefreshCw,
+  LogOut,
+  AlertTriangle,
+  User,
 } from 'lucide-react';
 import {
   createDefaultClubDirectory,
@@ -54,6 +59,22 @@ import {
 } from './state/db';
 import { useTheme } from './state/useTheme';
 import { exportDocxFile, fetchTemplateMetadata } from './api/client';
+import {
+  cloudDeleteReport,
+  cloudDeleteTemplate,
+  cloudListReports,
+  cloudListTemplates,
+  cloudLoadDirectory,
+  cloudSaveDirectory,
+  cloudSaveReport,
+  cloudSaveTemplate,
+  fetchSession,
+  liftInlineImagesToBlob,
+  logoutFromClubWorkspace,
+  type SaveReportConflictError,
+  type SessionInfo,
+} from './api/cloud';
+import { ClubLoginScreen } from './components/auth/ClubLoginScreen';
 import { FormSections, type SectionId } from './components/form/FormSections';
 import { PhotoSection } from './components/photos/PhotoSection';
 import { DesignRibbon } from './components/design/DesignRibbon';
@@ -142,6 +163,11 @@ function newReportId(): string {
 export const App: React.FC = () => {
   const { preference, setPreference } = useTheme();
 
+  const [session, setSession] = useState<SessionInfo | null>(null);
+  const [syncConflict, setSyncConflict] = useState<{ latestReport: ReportData } | null>(null);
+  const [showMemberMenu, setShowMemberMenu] = useState(false);
+  const [refreshingCloud, setRefreshingCloud] = useState(false);
+
   const [metadata, setMetadata] = useState<TemplateMetadata | null>(null);
   const [reports, setReports] = useState<ReportData[]>([]);
   const [activeReport, setActiveReport] = useState<ReportData | null>(null);
@@ -187,7 +213,7 @@ export const App: React.FC = () => {
     typeof window !== 'undefined' ? Math.min(540, Math.max(300, Math.round(window.innerWidth * 0.36))) : 520
   );
   const [draggingSplit, setDraggingSplit] = useState(false);
-  const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
+  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [exporting, setExporting] = useState(false);
   const [showReportsModal, setShowReportsModal] = useState(false);
   const [showDirectoryModal, setShowDirectoryModal] = useState(false);
@@ -200,6 +226,10 @@ export const App: React.FC = () => {
   const toastTimerRef = useRef<number | null>(null);
   const autosaveTimerRef = useRef<number | null>(null);
   const jsonImportRef = useRef<HTMLInputElement>(null);
+  const sessionRef = useRef<SessionInfo | null>(session);
+  sessionRef.current = session;
+
+  const isCloudMode = session?.mode === 'cloud' && session.authenticated;
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -207,60 +237,205 @@ export const App: React.FC = () => {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
   }, []);
 
-  // Load metadata + IndexedDB reports & saved templates on boot
+  // Warn before closing tab if a save is still in flight
   useEffect(() => {
-    fetchTemplateMetadata()
-      .then(setMetadata)
-      .catch((err) => notify(`Backend connection error: ${(err as Error).message}`));
+    if (saveState !== 'saving') return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [saveState]);
 
-    Promise.all([
-      listReports(),
-      listTemplatePresets(),
-      getMeta<string>('activeReportId'),
-      loadClubDirectory(),
-    ])
-      .then(async ([loadedReports, loadedTemplates, lastId, loadedDir]) => {
-        setSavedTemplates(loadedTemplates);
-        // Automatically learn members, clubs, partners & beneficiaries from all existing reports!
-        const { directory: syncedDir, changed } = mergeReportsIntoDirectory(loadedDir, loadedReports);
-        if (changed) {
-          await saveClubDirectory(syncedDir);
-        }
-        setDirectory(syncedDir);
-        if (loadedReports.length === 0) {
-          const initial = createEmptyReport(newReportId(), 'My First Project Report');
-          await saveReport(initial);
-          await setMeta('activeReportId', initial.id);
-          setReports([initial]);
-          setActiveReport(initial);
-        } else {
-          setReports(loadedReports);
-          const found = loadedReports.find((r) => r.id === lastId) ?? loadedReports[0];
-          setActiveReport(found);
-        }
-      })
-      .catch((err) => notify(`Storage error: ${(err as Error).message}`));
+  // 1. Check workspace authentication session on boot
+  useEffect(() => {
+    fetchSession()
+      .then(setSession)
+      .catch(() => setSession({ mode: 'local', authenticated: true }));
+  }, []);
+
+  const handleSessionExpired = useCallback(() => {
+    setSession({ mode: 'cloud', authenticated: false });
+    notify('Your club session expired or was signed out. Please sign in again.');
   }, [notify]);
 
-  // Autosave to IndexedDB whenever activeReport changes + auto-sync Club Directory
-  const persistReport = useCallback(async (rep: ReportData) => {
-    setSaveState('saving');
-    const stamped = { ...rep, updatedAt: new Date().toISOString() };
-    await saveReport(stamped);
-    setReports((prev) => {
-      const exists = prev.some((r) => r.id === stamped.id);
-      const next = exists ? prev.map((r) => (r.id === stamped.id ? stamped : r)) : [stamped, ...prev];
-      return next.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
-    });
+  // 2. Load metadata + reports, templates, and Club Directory once authenticated
+  const loadWorkspaceData = useCallback(
+    async (mode: 'local' | 'cloud', showToast = false) => {
+      try {
+        setRefreshingCloud(true);
+        const lastId = await getMeta<string>('activeReportId');
 
-    // Auto-update Club Directory & Frequent Partners from newly typed report entries
-    const { directory: nextDir, changed } = mergeReportsIntoDirectory(directoryRef.current, [stamped]);
-    if (changed) {
-      setDirectory(nextDir);
-      await saveClubDirectory(nextDir);
-    }
-    setSaveState('saved');
-  }, []);
+        if (mode === 'cloud') {
+          let [loadedReports, loadedTemplates, loadedDir] = await Promise.all([
+            cloudListReports(),
+            cloudListTemplates(),
+            cloudLoadDirectory(),
+          ]);
+
+          // First-time cloud bootstrap: if Neon is empty, preserve any non-empty local drafts!
+          if (loadedReports.length === 0) {
+            const localReports = await listReports();
+            const nonEmptyLocal = localReports.filter(
+              (r) => r.projectName.trim() || r.projectDescription.trim() || r.photos.length > 0
+            );
+            if (nonEmptyLocal.length > 0) {
+              const migrated: ReportData[] = [];
+              for (const lr of nonEmptyLocal) {
+                const prepared = await liftInlineImagesToBlob(lr);
+                const saved = await cloudSaveReport(prepared, { force: true });
+                migrated.push(saved);
+              }
+              loadedReports = migrated;
+              notify(`Synced ${migrated.length} existing local draft(s) to the Shared Club Workspace.`);
+            } else {
+              const initial = createEmptyReport(newReportId(), 'My First Project Report');
+              const saved = await cloudSaveReport(initial, { force: true });
+              loadedReports = [saved];
+            }
+          }
+
+          setSavedTemplates(loadedTemplates);
+          const { directory: syncedDir, changed } = mergeReportsIntoDirectory(loadedDir, loadedReports);
+          if (changed) {
+            await cloudSaveDirectory(syncedDir);
+          }
+          await saveClubDirectory(syncedDir);
+          setDirectory(syncedDir);
+
+          for (const rep of loadedReports) {
+            await saveReport(rep);
+          }
+
+          setReports(loadedReports);
+          setSyncConflict(null);
+          setActiveReport((cur) => {
+            const keepId = cur?.id || lastId;
+            return loadedReports.find((r) => r.id === keepId) ?? loadedReports[0];
+          });
+          if (showToast) notify('Synced latest club reports & directory from cloud.');
+        } else {
+          const [loadedReports, loadedTemplates, loadedDir] = await Promise.all([
+            listReports(),
+            listTemplatePresets(),
+            loadClubDirectory(),
+          ]);
+          setSavedTemplates(loadedTemplates);
+          const { directory: syncedDir, changed } = mergeReportsIntoDirectory(loadedDir, loadedReports);
+          if (changed) {
+            await saveClubDirectory(syncedDir);
+          }
+          setDirectory(syncedDir);
+          if (loadedReports.length === 0) {
+            const initial = createEmptyReport(newReportId(), 'My First Project Report');
+            await saveReport(initial);
+            await setMeta('activeReportId', initial.id);
+            setReports([initial]);
+            setActiveReport(initial);
+          } else {
+            setReports(loadedReports);
+            const found = loadedReports.find((r) => r.id === lastId) ?? loadedReports[0];
+            setActiveReport(found);
+          }
+        }
+      } catch (err) {
+        if ((err as Error).message === 'SESSION_EXPIRED') {
+          handleSessionExpired();
+          return;
+        }
+        notify(`Workspace sync error: ${(err as Error).message}`);
+      } finally {
+        setRefreshingCloud(false);
+      }
+    },
+    [handleSessionExpired, notify]
+  );
+
+  useEffect(() => {
+    if (!session || !session.authenticated) return;
+    fetchTemplateMetadata()
+      .then(setMetadata)
+      .catch((err) => notify(`Template load error: ${(err as Error).message}`));
+    void loadWorkspaceData(session.mode, false);
+  }, [session, loadWorkspaceData, notify]);
+
+  // Autosave to IndexedDB + Neon Cloud (when in Cloud mode) + auto-sync Club Directory
+  const persistReport = useCallback(
+    async (rep: ReportData, force = false) => {
+      setSaveState('saving');
+      const stamped = { ...rep, updatedAt: new Date().toISOString() };
+      await saveReport(stamped);
+
+      if (sessionRef.current?.mode === 'cloud' && sessionRef.current.authenticated) {
+        try {
+          const prepared = await liftInlineImagesToBlob(stamped);
+          const saved = await cloudSaveReport(prepared, {
+            expectedVersion: force ? undefined : prepared.version,
+            force,
+          });
+          await saveReport(saved);
+          setSyncConflict(null);
+
+          // Update ONLY sync metadata on activeReport so we never clobber in-progress typing
+          setActiveReport((cur) =>
+            cur && cur.id === saved.id
+              ? {
+                  ...cur,
+                  version: saved.version,
+                  updatedBy: saved.updatedBy,
+                  updatedAt: saved.updatedAt,
+                }
+              : cur
+          );
+          setReports((prev) => {
+            const exists = prev.some((r) => r.id === saved.id);
+            const next = exists ? prev.map((r) => (r.id === saved.id ? saved : r)) : [saved, ...prev];
+            return next.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+          });
+
+          const { directory: nextDir, changed } = mergeReportsIntoDirectory(directoryRef.current, [saved]);
+          if (changed) {
+            setDirectory(nextDir);
+            await saveClubDirectory(nextDir);
+            void cloudSaveDirectory(nextDir).catch(() => {});
+          }
+          setSaveState('saved');
+          return;
+        } catch (err) {
+          const maybeConflict = err as SaveReportConflictError;
+          if (maybeConflict.conflict && maybeConflict.latestReport) {
+            setSyncConflict({ latestReport: maybeConflict.latestReport });
+            setSaveState('error');
+            notify(`Conflict: updated by ${maybeConflict.latestReport.updatedBy || 'a teammate'}.`);
+            return;
+          }
+          if ((err as Error).message === 'SESSION_EXPIRED') {
+            setSaveState('error');
+            handleSessionExpired();
+            return;
+          }
+          setSaveState('error');
+          notify(`Cloud save failed (kept locally): ${(err as Error).message}`);
+          return;
+        }
+      }
+
+      setReports((prev) => {
+        const exists = prev.some((r) => r.id === stamped.id);
+        const next = exists ? prev.map((r) => (r.id === stamped.id ? stamped : r)) : [stamped, ...prev];
+        return next.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+      });
+
+      const { directory: nextDir, changed } = mergeReportsIntoDirectory(directoryRef.current, [stamped]);
+      if (changed) {
+        setDirectory(nextDir);
+        await saveClubDirectory(nextDir);
+      }
+      setSaveState('saved');
+    },
+    [handleSessionExpired, notify]
+  );
 
   const navigateToSubSection = useCallback((secId: SectionId, subId?: string) => {
     setActiveSection(secId);
@@ -341,8 +516,19 @@ export const App: React.FC = () => {
     async (next: ClubDirectory) => {
       setDirectory(next);
       await saveClubDirectory(next);
+      if (sessionRef.current?.mode === 'cloud' && sessionRef.current.authenticated) {
+        try {
+          await cloudSaveDirectory(next);
+        } catch (err) {
+          if ((err as Error).message === 'SESSION_EXPIRED') {
+            handleSessionExpired();
+          } else {
+            notify(`Directory cloud sync error: ${(err as Error).message}`);
+          }
+        }
+      }
     },
-    []
+    [handleSessionExpired, notify]
   );
 
   const handleAutoFix = useCallback(() => {
@@ -479,11 +665,24 @@ export const App: React.FC = () => {
 
   // Multi-report CRUD & JSON import/export
   const handleCreateReport = async () => {
-    const rep = createEmptyReport(newReportId(), `Project Report ${reports.length + 1}`);
+    let rep = createEmptyReport(newReportId(), `Project Report ${reports.length + 1}`);
+    if (isCloudMode) {
+      try {
+        rep = await cloudSaveReport(rep, { force: true });
+      } catch (err) {
+        if ((err as Error).message === 'SESSION_EXPIRED') {
+          handleSessionExpired();
+          return;
+        }
+        notify(`Could not create cloud report: ${(err as Error).message}`);
+        return;
+      }
+    }
     await saveReport(rep);
     await setMeta('activeReportId', rep.id);
     setReports((prev) => [rep, ...prev]);
     setActiveReport(rep);
+    setSyncConflict(null);
     setDesignPast([]);
     setDesignFuture([]);
     setShowReportsModal(false);
@@ -492,17 +691,31 @@ export const App: React.FC = () => {
 
   const handleDuplicateReport = async (src: ReportData) => {
     const now = new Date().toISOString();
-    const copy: ReportData = {
+    let copy: ReportData = {
       ...structuredClone(src),
       id: newReportId(),
+      version: undefined,
       title: `${src.title || src.projectName || 'Report'} (Copy)`,
       createdAt: now,
       updatedAt: now,
     };
+    if (isCloudMode) {
+      try {
+        copy = await cloudSaveReport(copy, { force: true });
+      } catch (err) {
+        if ((err as Error).message === 'SESSION_EXPIRED') {
+          handleSessionExpired();
+          return;
+        }
+        notify(`Could not duplicate report: ${(err as Error).message}`);
+        return;
+      }
+    }
     await saveReport(copy);
     await setMeta('activeReportId', copy.id);
     setReports((prev) => [copy, ...prev]);
     setActiveReport(copy);
+    setSyncConflict(null);
     setShowReportsModal(false);
     notify('Duplicated report.');
   };
@@ -512,11 +725,24 @@ export const App: React.FC = () => {
       notify('Cannot delete the only report.');
       return;
     }
+    if (isCloudMode) {
+      try {
+        await cloudDeleteReport(id);
+      } catch (err) {
+        if ((err as Error).message === 'SESSION_EXPIRED') {
+          handleSessionExpired();
+          return;
+        }
+        notify(`Could not delete cloud report: ${(err as Error).message}`);
+        return;
+      }
+    }
     await deleteReport(id);
     const remaining = reports.filter((r) => r.id !== id);
     setReports(remaining);
     if (activeReport?.id === id) {
       setActiveReport(remaining[0]);
+      setSyncConflict(null);
       await setMeta('activeReportId', remaining[0].id);
     }
     notify('Report deleted.');
@@ -539,18 +765,24 @@ export const App: React.FC = () => {
       const text = await file.text();
       const parsed = JSON.parse(text) as Partial<ReportData>;
       const base = createEmptyReport(newReportId(), parsed.title || parsed.projectName || 'Imported Report');
-      const merged: ReportData = {
+      let merged: ReportData = {
         ...base,
         ...parsed,
         id: base.id,
+        version: undefined,
         design: { ...createDefaultDesignConfig(), ...(parsed.design || {}) },
         annualSummary: { ...base.annualSummary, ...(parsed.annualSummary || {}) },
         updatedAt: new Date().toISOString(),
       };
+      if (isCloudMode) {
+        merged = await liftInlineImagesToBlob(merged);
+        merged = await cloudSaveReport(merged, { force: true });
+      }
       await saveReport(merged);
       await setMeta('activeReportId', merged.id);
       setReports((prev) => [merged, ...prev]);
       setActiveReport(merged);
+      setSyncConflict(null);
       setShowReportsModal(false);
       notify('Imported report JSON.');
     } catch (err) {
@@ -558,14 +790,54 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleSignOut = async (allDevices = false) => {
+    setShowMemberMenu(false);
+    try {
+      await logoutFromClubWorkspace(allDevices);
+      setActiveReport(null);
+      setReports([]);
+      setSyncConflict(null);
+      setSession({ mode: 'cloud', authenticated: false });
+      notify(allDevices ? 'Signed out all club devices.' : 'Signed out.');
+    } catch (err) {
+      notify(`Sign out failed: ${(err as Error).message}`);
+    }
+  };
+
   const cycleTheme = () => {
     setPreference(preference === 'system' ? 'light' : preference === 'light' ? 'dark' : 'system');
   };
 
+  if (session === null) {
+    return (
+      <div className="login-shell">
+        <div style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
+          Connecting to workspace...
+        </div>
+      </div>
+    );
+  }
+
+  if (session.mode === 'cloud' && !session.authenticated) {
+    return (
+      <>
+        <ClubLoginScreen
+          onAuthenticated={(nextSession) => {
+            setSession(nextSession);
+            notify(`Welcome, ${nextSession.memberName || 'Member'}!`);
+          }}
+        />
+        {toast && <div className="toast">{toast}</div>}
+      </>
+    );
+  }
+
   if (!activeReport) {
     return (
-      <div style={{ display: 'flex', height: '100vh', alignItems: 'center', justifyContent: 'center' }}>
-        Loading workspace...
+      <div className="login-shell">
+        <div style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
+          Loading club workspace...
+        </div>
       </div>
     );
   }
@@ -604,9 +876,19 @@ export const App: React.FC = () => {
               {activeReport.projectName || activeReport.title || 'Untitled Report'}
             </span>
           </button>
-          <span className="pill-status">
-            <CheckCircle2 size={13} style={{ color: saveState === 'saved' ? 'var(--success)' : 'var(--warning)' }} />
-            {saveState === 'saved' ? 'Saved' : 'Saving...'}
+          <span className="pill-status" title={isCloudMode ? 'Autosynced to Shared Club Workspace (Neon)' : 'Autosaved locally in browser'}>
+            {isCloudMode ? (
+              <Cloud size={13} style={{ color: saveState === 'saved' ? 'var(--success)' : saveState === 'error' ? 'var(--danger)' : 'var(--warning)' }} />
+            ) : (
+              <CheckCircle2 size={13} style={{ color: saveState === 'saved' ? 'var(--success)' : 'var(--warning)' }} />
+            )}
+            {saveState === 'saved'
+              ? isCloudMode
+                ? 'Synced'
+                : 'Saved'
+              : saveState === 'error'
+                ? 'Sync Conflict'
+                : 'Saving...'}
           </span>
 
           {/* Live Completion Progress Pill -> opens Smart Pre-Submission Audit */}
@@ -729,6 +1011,54 @@ export const App: React.FC = () => {
           >
             {preference === 'light' ? <Sun size={15} /> : preference === 'dark' ? <Moon size={15} /> : <Monitor size={15} />}
           </button>
+          {isCloudMode && (
+            <div style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setShowMemberMenu((v) => !v)}
+                title={`Signed in as ${session.memberName}`}
+              >
+                <User size={13} />
+                <span style={{ maxWidth: 100, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {session.memberName}
+                </span>
+              </button>
+              {showMemberMenu && (
+                <div className="member-menu-popover">
+                  <div className="member-menu-header">
+                    <div style={{ fontWeight: 600, fontSize: 12.5 }}>{session.memberName}</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Shared Club Workspace</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="member-menu-item"
+                    disabled={refreshingCloud}
+                    onClick={() => {
+                      setShowMemberMenu(false);
+                      void loadWorkspaceData('cloud', true);
+                    }}
+                  >
+                    <RefreshCw size={13} /> Sync Latest from Cloud
+                  </button>
+                  <button
+                    type="button"
+                    className="member-menu-item"
+                    onClick={() => void handleSignOut(false)}
+                  >
+                    <LogOut size={13} /> Sign Out (This Device)
+                  </button>
+                  <button
+                    type="button"
+                    className="member-menu-item danger"
+                    onClick={() => void handleSignOut(true)}
+                  >
+                    <ShieldCheck size={13} /> Sign Out All Club Devices
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           <button
             type="button"
             className="btn btn-primary"
@@ -876,12 +1206,21 @@ export const App: React.FC = () => {
               onFitZoom={() => setDesignAutoFit(true)}
               onToggleSnap={() => setDesignSnap((s) => !s)}
               onSaveTemplate={async (name) => {
-                const preset: SavedTemplatePreset = {
+                let preset: SavedTemplatePreset = {
                   id: `tpl_${Date.now().toString(36)}`,
                   name,
                   createdAt: new Date().toISOString(),
+                  createdBy: session?.memberName,
                   design: structuredClone(activeReport.design),
                 };
+                if (isCloudMode) {
+                  try {
+                    preset = await cloudSaveTemplate(preset);
+                  } catch (err) {
+                    notify(`Failed to save club template: ${(err as Error).message}`);
+                    return;
+                  }
+                }
                 await saveTemplatePreset(preset);
                 setSavedTemplates((prev) => [preset, ...prev]);
                 notify(`Saved template "${name}".`);
@@ -891,6 +1230,14 @@ export const App: React.FC = () => {
                 notify(`Applied template "${preset.name}".`);
               }}
               onDeleteTemplate={async (id) => {
+                if (isCloudMode) {
+                  try {
+                    await cloudDeleteTemplate(id);
+                  } catch (err) {
+                    notify(`Failed to delete club template: ${(err as Error).message}`);
+                    return;
+                  }
+                }
                 await deleteTemplatePreset(id);
                 setSavedTemplates((prev) => prev.filter((t) => t.id !== id));
                 notify('Deleted saved template.');
@@ -929,6 +1276,45 @@ export const App: React.FC = () => {
           <>
             {/* CENTER DATA ENTRY FORM */}
             <main className="editor-pane">
+              {syncConflict && (
+                <div className="conflict-banner" role="alert">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                    <AlertTriangle size={15} style={{ flexShrink: 0, color: 'var(--warning)' }} />
+                    <span>
+                      <strong>Sync Conflict:</strong> Updated by{' '}
+                      <strong>{syncConflict.latestReport.updatedBy || 'a teammate'}</strong> while you were editing.
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={async () => {
+                        const latest = syncConflict.latestReport;
+                        setActiveReport(latest);
+                        setReports((prev) => prev.map((r) => (r.id === latest.id ? latest : r)));
+                        await saveReport(latest);
+                        setSyncConflict(null);
+                        setSaveState('saved');
+                        notify('Loaded latest club version.');
+                      }}
+                    >
+                      Load Latest Version
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        if (activeReport) {
+                          void persistReport(activeReport, true);
+                        }
+                      }}
+                    >
+                      Keep My Version
+                    </button>
+                  </div>
+                </div>
+              )}
               <div ref={editorScrollRef} className={`editor-scroll ${isZenActive ? 'focus-mode-scroll' : ''}`}>
                 <div className={isZenActive ? 'focus-mode-editor' : ''}>
                   {activeSection === 'sec08' ? (
@@ -1013,8 +1399,18 @@ export const App: React.FC = () => {
         <div className="modal-backdrop" onClick={() => setShowReportsModal(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <strong>Saved Reports ({reports.length})</strong>
-              <div style={{ display: 'flex', gap: 6 }}>
+              <strong>{isCloudMode ? 'Shared Club Reports' : 'Saved Reports'} ({reports.length})</strong>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {isCloudMode && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={refreshingCloud}
+                    onClick={() => void loadWorkspaceData('cloud', true)}
+                  >
+                    <RefreshCw size={13} /> Refresh
+                  </button>
+                )}
                 <button type="button" className="btn btn-sm" onClick={() => jsonImportRef.current?.click()}>
                   <Upload size={13} /> Import JSON
                 </button>
@@ -1063,6 +1459,7 @@ export const App: React.FC = () => {
                   >
                     <div style={{ fontWeight: 600 }}>{r.projectName || r.title || 'Untitled Report'}</div>
                     <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                      {r.updatedBy ? `Edited by ${r.updatedBy} • ` : ''}
                       Updated {new Date(r.updatedAt).toLocaleString()} • {r.photos.length} photo(s)
                     </div>
                   </div>

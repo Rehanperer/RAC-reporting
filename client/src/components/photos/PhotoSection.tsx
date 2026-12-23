@@ -19,6 +19,7 @@ import type {
   ReportData,
 } from '../../../../shared/types';
 import { processImageUpload } from '../../api/client';
+import { persistDataUrlToBlobIfCloud } from '../../api/cloud';
 
 interface PhotoSectionProps {
   report: ReportData;
@@ -43,6 +44,7 @@ function uid(): string {
 async function rotateDataUrl90(dataUrl: string): Promise<{ dataUrl: string; width: number; height: number }> {
   return new Promise((resolve, reject) => {
     const img = new Image();
+    img.crossOrigin = 'anonymous';
     img.onload = () => {
       const canvas = document.createElement('canvas');
       canvas.width = img.height;
@@ -68,6 +70,7 @@ async function cropDataUrl(
 ): Promise<{ dataUrl: string; width: number; height: number }> {
   return new Promise((resolve, reject) => {
     const img = new Image();
+    img.crossOrigin = 'anonymous';
     img.onload = () => {
       const sx = Math.round((cropPct.x / 100) * img.width);
       const sy = Math.round((cropPct.y / 100) * img.height);
@@ -160,25 +163,35 @@ export const PhotoSection: React.FC<PhotoSectionProps> = ({ report, onChange, on
   };
 
   const handleRotate = async (photo: PhotoItem) => {
-    const res = await rotateDataUrl90(photo.dataUrl);
-    updatePhoto(photo.id, {
-      dataUrl: res.dataUrl,
-      naturalWidth: res.width,
-      naturalHeight: res.height,
-      rotation: (photo.rotation + 90) % 360,
-    });
+    try {
+      const res = await rotateDataUrl90(photo.dataUrl);
+      const finalUrl = await persistDataUrlToBlobIfCloud(res.dataUrl, photo.fileName || 'rotated.jpg');
+      updatePhoto(photo.id, {
+        dataUrl: finalUrl,
+        naturalWidth: res.width,
+        naturalHeight: res.height,
+        rotation: (photo.rotation + 90) % 360,
+      });
+    } catch (err) {
+      onNotify(`Rotate failed: ${(err as Error).message}`);
+    }
   };
 
   const applyCrop = async () => {
     if (!cropTarget) return;
-    const res = await cropDataUrl(cropTarget.dataUrl, cropBox);
-    updatePhoto(cropTarget.id, {
-      dataUrl: res.dataUrl,
-      naturalWidth: res.width,
-      naturalHeight: res.height,
-    });
-    setCropTarget(null);
-    onNotify('Photo cropped.');
+    try {
+      const res = await cropDataUrl(cropTarget.dataUrl, cropBox);
+      const finalUrl = await persistDataUrlToBlobIfCloud(res.dataUrl, cropTarget.fileName || 'cropped.jpg');
+      updatePhoto(cropTarget.id, {
+        dataUrl: finalUrl,
+        naturalWidth: res.width,
+        naturalHeight: res.height,
+      });
+      setCropTarget(null);
+      onNotify('Photo cropped.');
+    } catch (err) {
+      onNotify(`Crop failed: ${(err as Error).message}`);
+    }
   };
 
   const reorderPhotos = (fromIdx: number, toIdx: number) => {
