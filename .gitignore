@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+server/node_modules/
+client/node_modules/
+
+# Build outputs
+server/dist/
+client/dist/
+
+# Test generated DOCX files
+server/test-output/
+
+# Environment & platform files
+.env
+.env.*
+.vercel/
+.DS_Store
+*.log
+npm-debug.log*

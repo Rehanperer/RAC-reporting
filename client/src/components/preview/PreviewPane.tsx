@@ -1,0 +1,808 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ZoomIn, ZoomOut, RefreshCw, Info, ChevronLeft, ChevronRight } from 'lucide-react';
+import { renderAsync } from 'docx-preview';
+import {
+  computeReportTotals,
+  type ReportData,
+  type TemplateMetadata,
+} from '../../../../shared/types';
+import { renderAccuratePreview, type PreviewRenderResponse } from '../../api/client';
+import type { SectionId } from '../form/FormSections';
+
+interface PreviewPaneProps {
+  report: ReportData;
+  metadata: TemplateMetadata | null;
+  activeSection: SectionId;
+  widthPx?: number;
+  initialMode?: PreviewMode;
+}
+
+type PreviewMode = 'live' | 'accurate';
+
+export const PreviewPane: React.FC<PreviewPaneProps> = ({
+  report,
+  metadata,
+  activeSection,
+  widthPx,
+  initialMode = 'live',
+}) => {
+  const [mode, setMode] = useState<PreviewMode>(initialMode);
+  const [zoom, setZoom] = useState<number>(0.68);
+  const [autoFit, setAutoFit] = useState<boolean>(true);
+  const [accurateData, setAccurateData] = useState<PreviewRenderResponse | null>(null);
+  const [loadingAccurate, setLoadingAccurate] = useState(false);
+  const [accurateError, setAccurateError] = useState<string | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const docxHostRef = useRef<HTMLDivElement>(null);
+  const debounceRef = useRef<number | null>(null);
+
+  // Auto-fit preview zoom cleanly to the pane's actual width whenever resized
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !autoFit) return;
+    const computeFit = () => {
+      const avail = el.clientWidth - 36;
+      if (avail <= 80) return;
+      const fit = Math.max(0.32, Math.min(1.0, Math.round((avail / 816) * 100) / 100));
+      setZoom(fit);
+    };
+    computeFit();
+    const ro = new ResizeObserver(computeFit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [autoFit]);
+
+  const totals = computeReportTotals(report);
+  const design = report.design;
+  const headingColor = design.enabled ? design.headingColor : '#7030A0';
+  const tableHeaderColor = design.enabled ? design.tableHeaderColor : '#7030A0';
+  const bannerColor = design.enabled ? design.headerBannerColor : '#1B365D';
+  const bannerTitle = design.enabled ? design.headerBannerTitle : 'PROJECT REPORT';
+  const bodyFont = design.enabled && design.bodyFont ? design.bodyFont : 'Montserrat';
+
+  const coverLogoSrc =
+    (design.enabled && design.coverLogo.replacementDataUrl) || metadata?.media.coverLogoDataUrl || '';
+  const headerLogoSrc =
+    (design.enabled && design.headerLogo.replacementDataUrl) || metadata?.media.headerLogoDataUrl || '';
+  const headerStarsSrc =
+    (design.enabled && design.headerStars.replacementDataUrl) || metadata?.media.headerStarsDataUrl || '';
+
+  // Scroll live preview to activeSection when section changes
+  useEffect(() => {
+    if (mode !== 'live' || !scrollRef.current) return;
+    const target = scrollRef.current.querySelector(`[data-preview-section="${activeSection}"]`);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [activeSection, mode]);
+
+  // Debounced accurate DOCX render when in accurate mode
+  const triggerAccurateRender = async () => {
+    setLoadingAccurate(true);
+    setAccurateError(null);
+    try {
+      const res = await renderAccuratePreview(report);
+      setAccurateData(res);
+    } catch (err) {
+      setAccurateError((err as Error).message);
+    } finally {
+      setLoadingAccurate(false);
+    }
+  };
+
+  useEffect(() => {
+    if (mode !== 'accurate') return;
+    if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    debounceRef.current = window.setTimeout(() => {
+      void triggerAccurateRender();
+    }, 650);
+    return () => {
+      if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    };
+  }, [report, mode]);
+
+  // Render client-side docx-preview when engine === 'client-docx-preview'
+  useEffect(() => {
+    if (
+      mode !== 'accurate' ||
+      accurateData?.engine !== 'client-docx-preview' ||
+      (!accurateData.docxBytes && !accurateData.docxBase64)
+    ) {
+      return;
+    }
+    const host = docxHostRef.current;
+    if (!host) return;
+    host.innerHTML = '';
+
+    let arrayBuf: ArrayBuffer;
+    if (accurateData.docxBytes) {
+      const copy = new Uint8Array(accurateData.docxBytes.byteLength);
+      copy.set(accurateData.docxBytes);
+      arrayBuf = copy.buffer;
+    } else {
+      const binStr = atob(accurateData.docxBase64!);
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+      arrayBuf = bytes.buffer;
+    }
+
+    renderAsync(arrayBuf, host, undefined, {
+      className: 'docx',
+      inWrapper: true,
+      ignoreWidth: false,
+      ignoreHeight: false,
+      breakPages: true,
+      useBase64URL: true,
+    }).catch((err) => {
+      setAccurateError(`In-browser DOCX preview failed: ${String(err)}`);
+    });
+  }, [accurateData, mode]);
+
+  const totalLivePages = 10;
+  const totalPages =
+    mode === 'live'
+      ? totalLivePages
+      : accurateData?.engine === 'libreoffice' && accurateData.pages
+        ? accurateData.pages.length
+        : 1;
+
+  const scrollToPage = (pageNum: number) => {
+    const clamped = Math.max(1, Math.min(totalPages, pageNum));
+    setCurrentPage(clamped);
+    if (!scrollRef.current) return;
+    const pages = scrollRef.current.querySelectorAll('[data-doc-page]');
+    const el = pages[clamped - 1];
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const renderPageHeader = () => (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 18,
+        marginTop: -24,
+        marginLeft: -24,
+        marginRight: -12,
+      }}
+    >
+      <div
+        style={{
+          background: bannerColor,
+          color: '#ffffff',
+          padding: '10px 28px 10px 16px',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 12,
+          minWidth: 420,
+          fontWeight: 800,
+          fontSize: 22,
+          letterSpacing: '0.02em',
+        }}
+      >
+        {(!design.enabled || design.headerStars.visible) && headerStarsSrc && (
+          <img
+            src={headerStarsSrc}
+            alt=""
+            style={{
+              height: 30 * (design.enabled ? design.headerStars.scale : 1),
+              transform: design.enabled
+                ? `translate(${design.headerStars.offsetXIn * 96}px, ${design.headerStars.offsetYIn * 96}px)`
+                : undefined,
+            }}
+          />
+        )}
+        <span>{bannerTitle}</span>
+      </div>
+      {(!design.enabled || design.headerLogo.visible) && headerLogoSrc && (
+        <img
+          src={headerLogoSrc}
+          alt="Club Logo"
+          style={{
+            height: 44 * (design.enabled ? design.headerLogo.scale : 1),
+            objectFit: 'contain',
+            transform: design.enabled
+              ? `translate(${design.headerLogo.offsetXIn * 96}px, ${design.headerLogo.offsetYIn * 96}px)`
+              : undefined,
+          }}
+        />
+      )}
+    </div>
+  );
+
+  const pageStyle: React.CSSProperties = {
+    paddingTop: `${(design.enabled ? design.marginTopIn : 1) * 72}px`,
+    paddingBottom: `${(design.enabled ? design.marginBottomIn : 1) * 72}px`,
+    paddingLeft: `${(design.enabled ? design.marginLeftIn : 1) * 72}px`,
+    paddingRight: `${(design.enabled ? design.marginRightIn : 1) * 72}px`,
+    fontFamily: `'${bodyFont}', 'Noto Sans Sinhala', 'Noto Sans Tamil', sans-serif`,
+  };
+
+  const sectionHeadingStyle: React.CSSProperties = {
+    color: headingColor,
+    fontSize: 19,
+    fontWeight: 700,
+    textDecoration: 'underline',
+    margin: '0 0 12px',
+  };
+
+  const boxStyle: React.CSSProperties = {
+    border: '1px solid #111111',
+    padding: '8px 10px',
+    minHeight: 72,
+    whiteSpace: 'pre-wrap',
+    wordBreak: 'break-word',
+    fontSize: 12.5,
+    marginBottom: 14,
+  };
+
+  const tblStyle: React.CSSProperties = {
+    width: '100%',
+    borderCollapse: 'collapse',
+    fontSize: 12,
+    marginBottom: 14,
+  };
+
+  const thStyle: React.CSSProperties = {
+    background: tableHeaderColor,
+    color: '#ffffff',
+    padding: '6px 8px',
+    border: '1px solid #333333',
+    textAlign: 'left',
+  };
+
+  const tdStyle: React.CSSProperties = {
+    padding: '6px 8px',
+    border: '1px solid #888888',
+    verticalAlign: 'top',
+    wordBreak: 'break-word',
+  };
+
+  return (
+    <aside
+      className="preview-pane"
+      style={widthPx ? { width: widthPx } : { flex: 1, width: '100%', borderLeft: 'none' }}
+    >
+      <div className="preview-toolbar">
+        <div className="segmented">
+          <button
+            type="button"
+            className={mode === 'live' ? 'active' : ''}
+            onClick={() => setMode('live')}
+          >
+            Instant Live
+          </button>
+          <button
+            type="button"
+            className={mode === 'accurate' ? 'active' : ''}
+            onClick={() => setMode('accurate')}
+          >
+            Accurate DOCX
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
+          {mode === 'accurate' && (
+            <button
+              type="button"
+              className="btn btn-sm btn-icon"
+              title="Re-render from generated DOCX"
+              onClick={() => void triggerAccurateRender()}
+              disabled={loadingAccurate}
+            >
+              <RefreshCw size={14} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-sm btn-icon"
+            onClick={() => scrollToPage(currentPage - 1)}
+            disabled={currentPage <= 1}
+            title="Previous page"
+          >
+            <ChevronLeft size={14} />
+          </button>
+          <span style={{ fontSize: 12, color: 'var(--text-secondary)', minWidth: 44, textAlign: 'center' }}>
+            {currentPage} / {totalPages}
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm btn-icon"
+            onClick={() => scrollToPage(currentPage + 1)}
+            disabled={currentPage >= totalPages}
+            title="Next page"
+          >
+            <ChevronRight size={14} />
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-icon"
+            onClick={() => {
+              setAutoFit(false);
+              setZoom((z) => Math.max(0.32, Math.round((z - 0.1) * 100) / 100));
+            }}
+            title="Zoom out"
+          >
+            <ZoomOut size={14} />
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${autoFit ? 'btn-primary' : ''}`}
+            style={{ padding: '3px 7px', minWidth: 46 }}
+            onClick={() => setAutoFit(true)}
+            title="Auto-fit page to preview pane width"
+          >
+            {autoFit ? 'Fit' : `${Math.round(zoom * 100)}%`}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-icon"
+            onClick={() => {
+              setAutoFit(false);
+              setZoom((z) => Math.min(1.4, Math.round((z + 0.1) * 100) / 100));
+            }}
+            title="Zoom in"
+          >
+            <ZoomIn size={14} />
+          </button>
+        </div>
+      </div>
+
+      <div className="preview-disclaimer">
+        <span style={{ display: 'flex', alignItems: 'flex-start', gap: 6, minWidth: 0, overflowWrap: 'break-word' }}>
+          <Info size={13} style={{ flexShrink: 0, marginTop: 2 }} />
+          <span style={{ minWidth: 0 }}>
+            {mode === 'live'
+              ? 'Instant approximate preview while typing. Switch to "Accurate DOCX" to inspect the real generated file; final pagination/typography can still differ slightly in Microsoft Word.'
+              : accurateData?.disclaimer ||
+                'Generating accurate preview directly from the exported DOCX...'}
+          </span>
+        </span>
+      </div>
+
+      <div className="preview-scroll" ref={scrollRef}>
+        {mode === 'accurate' ? (
+          <div style={{ margin: '0 auto', display: 'flex', flexDirection: 'column', alignItems: 'center', flexShrink: 0 }}>
+            {loadingAccurate && (
+              <div className="card" style={{ maxWidth: 420, textAlign: 'center' }}>
+                Generating DOCX and rendering accurate preview...
+              </div>
+            )}
+            {accurateError && (
+              <div className="card" style={{ maxWidth: 460, borderColor: 'var(--danger)', color: 'var(--danger)' }}>
+                {accurateError}
+              </div>
+            )}
+            {accurateData?.engine === 'libreoffice' && accurateData.pages && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 18, alignItems: 'center' }}>
+                {accurateData.pages.map((src, i) => (
+                  <img
+                    key={i}
+                    data-doc-page
+                    src={src}
+                    alt={`Page ${i + 1}`}
+                    style={{
+                      width: 816 * zoom,
+                      background: '#ffffff',
+                      boxShadow: 'var(--shadow-page)',
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+            {accurateData?.engine === 'client-docx-preview' && (
+              <div
+                className="docx-preview-host"
+                ref={docxHostRef}
+                style={{ zoom }}
+              />
+            )}
+          </div>
+        ) : (
+          <div style={{ zoom, margin: '0 auto', flexShrink: 0 }}>
+            {/* PAGE 1: COVER */}
+            <div className="doc-page" data-doc-page data-preview-section="cover" style={{ ...pageStyle, textAlign: 'center', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', gap: 36, marginBottom: 24 }}>
+              <div className="doc-page-border" />
+              {(!design.enabled || design.coverLogo.visible) && coverLogoSrc && (
+                <img
+                  src={coverLogoSrc}
+                  alt="Rotaract Logo"
+                  style={{
+                    maxWidth: 380 * (design.enabled ? design.coverLogo.scale : 1),
+                    transform: design.enabled
+                      ? `translate(${design.coverLogo.offsetXIn * 96}px, ${design.coverLogo.offsetYIn * 96}px)`
+                      : undefined,
+                  }}
+                />
+              )}
+              <div style={{ fontSize: 56, fontWeight: 500, letterSpacing: '-0.01em', color: (design.enabled && design.coverTitleColor) || '#111111' }}>
+                {design.enabled && design.coverTitleText !== undefined ? design.coverTitleText : 'Project Report'}
+              </div>
+              {(!design.enabled || design.coverDividerVisible !== false) && (
+                <div style={{ width: '82%', height: 1, background: (design.enabled && design.coverDividerColor) || '#5b9bd5' }} />
+              )}
+              <div style={{ fontSize: 38, fontWeight: 500, wordBreak: 'break-word', maxWidth: '88%' }}>
+                “{report.projectName.trim() || 'PROJECT NAME'}”
+              </div>
+            </div>
+
+            {/* PAGE 2: SECTION 01 */}
+            <div className="doc-page" data-doc-page data-preview-section="sec01" style={{ ...pageStyle, marginBottom: 24 }}>
+              <div className="doc-page-border" />
+              {renderPageHeader()}
+              <h3 style={sectionHeadingStyle}>
+                {design.enabled && design.headingOverrides['Section 01']
+                  ? design.headingOverrides['Section 01']
+                  : 'Section 01: Initial'}
+              </h3>
+              {design.removeTemplateInstructions === false && (
+                <div style={{ color: '#dc2626', fontSize: 12, fontWeight: 700, marginBottom: 10 }}>* → Mandatory</div>
+              )}
+              <table style={tblStyle}>
+                <tbody>
+                  {[
+                    ['Project Name *', report.projectName],
+                    ['Project Type *', report.projectType],
+                    ['Clubs *', report.clubs],
+                    ['Project Date *', report.projectDate],
+                    ['Project Initiated Date *', report.projectInitiatedDate],
+                    ['Venue *', report.venue],
+                    ['Avenue *', report.avenue],
+                    ['Secondary Avenue', report.secondaryAvenue],
+                  ].map(([k, v], i) => (
+                    <tr key={k} style={{ background: i % 2 === 0 ? '#ffffff' : '#f3f4f6' }}>
+                      <td style={{ ...tdStyle, width: '36%', fontWeight: 700 }}>{k}</td>
+                      <td style={tdStyle}>{v || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* PAGE 3: SECTION 02 */}
+            <div className="doc-page" data-doc-page data-preview-section="sec02" style={{ ...pageStyle, marginBottom: 24 }}>
+              <div className="doc-page-border" />
+              {renderPageHeader()}
+              <h3 style={sectionHeadingStyle}>
+                {design.enabled && design.headingOverrides['Section 02']
+                  ? design.headingOverrides['Section 02']
+                  : 'Section 02: Description'}
+              </h3>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>Project Description *</div>
+              <div style={boxStyle}>{report.projectDescription}</div>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>1. Focus Area 1 *</div>
+              <div style={boxStyle}>{report.focusArea1}</div>
+              {report.focusArea2 && (
+                <>
+                  <div style={{ fontWeight: 700, marginBottom: 4 }}>2. Focus Area 2</div>
+                  <div style={boxStyle}>{report.focusArea2}</div>
+                </>
+              )}
+              {report.focusArea3 && (
+                <>
+                  <div style={{ fontWeight: 700, marginBottom: 4 }}>3. Focus Area 3</div>
+                  <div style={boxStyle}>{report.focusArea3}</div>
+                </>
+              )}
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>Overall Goals and Takeaways *</div>
+              <div style={boxStyle}>{report.overallGoalsAndTakeaways}</div>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>Objectives & How Met *</div>
+              <div style={boxStyle}>
+                {[
+                  report.objective1 && `1. ${report.objective1} → ${report.howObjective1Met}`,
+                  report.objective2 && `2. ${report.objective2} → ${report.howObjective2Met}`,
+                  report.objective3 && `3. ${report.objective3} → ${report.howObjective3Met}`,
+                ]
+                  .filter(Boolean)
+                  .join('\n\n')}
+              </div>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>Selected SDGs ({totals.sdgsMetCount})</div>
+              <div style={{ fontSize: 12, marginBottom: 10 }}>{totals.sdgsMetSummary || 'None selected'}</div>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>Rotary Focus Areas</div>
+              <div style={{ fontSize: 12 }}>
+                {report.rotaryFocusAreas.filter(Boolean).join(' • ') || 'None selected'}
+              </div>
+            </div>
+
+            {/* PAGE 4: SECTION 03 */}
+            <div className="doc-page" data-doc-page data-preview-section="sec03" style={{ ...pageStyle, marginBottom: 24 }}>
+              <div className="doc-page-border" />
+              {renderPageHeader()}
+              <h3 style={sectionHeadingStyle}>Section 03: Committee & Attendance</h3>
+              <table style={tblStyle}>
+                <tbody>
+                  {[0, 1, 2].map((i) => (
+                    <tr key={i}>
+                      <td style={{ ...tdStyle, width: '32%', fontWeight: 700 }}>Project Chair 0{i + 1}{i === 0 ? ' *' : ''}</td>
+                      <td style={tdStyle}>{report.chairs[i] || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div style={{ fontWeight: 700, marginBottom: 6 }}>Project Committee *</div>
+              <table style={tblStyle}>
+                <thead>
+                  <tr>
+                    <th style={thStyle}>Name</th>
+                    <th style={thStyle}>Job Role</th>
+                    <th style={thStyle}>Volunteer Hours</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.committee.map((m) => (
+                    <tr key={m.id}>
+                      <td style={tdStyle}>{m.name}</td>
+                      <td style={tdStyle}>{m.role}</td>
+                      <td style={{ ...tdStyle, textAlign: 'right' }}>{m.volunteerHours}</td>
+                    </tr>
+                  ))}
+                  <tr style={{ fontWeight: 700, background: '#f3f4f6' }}>
+                    <td style={tdStyle}>Total Volunteer Hours</td>
+                    <td style={tdStyle} />
+                    <td style={{ ...tdStyle, textAlign: 'right' }}>{totals.totalVolunteerHours}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <div style={{ fontWeight: 700, marginBottom: 6 }}>
+                Project Attendance * (Total: {totals.totalParticipants})
+              </div>
+              <table style={tblStyle}>
+                <thead>
+                  <tr>
+                    <th style={thStyle}>Club / Group</th>
+                    <th style={thStyle}>No. of Attendance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.rotaractAttendance.map((r) => (
+                    <tr key={r.id}>
+                      <td style={tdStyle}>{r.clubName}</td>
+                      <td style={{ ...tdStyle, textAlign: 'right' }}>{r.count}</td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <td style={tdStyle}>District Steering Committee</td>
+                    <td style={{ ...tdStyle, textAlign: 'right' }}>{report.dscAttendance || '0'}</td>
+                  </tr>
+                  {report.otherAttendance
+                    .filter((o) => o.clubName.trim() || o.count.trim())
+                    .map((o) => (
+                      <tr key={o.id}>
+                        <td style={tdStyle}>{o.clubName}</td>
+                        <td style={{ ...tdStyle, textAlign: 'right' }}>{o.count}</td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* PAGE 5: SECTION 04 */}
+            <div className="doc-page" data-doc-page data-preview-section="sec04" style={{ ...pageStyle, marginBottom: 24 }}>
+              <div className="doc-page-border" />
+              {renderPageHeader()}
+              <h3 style={sectionHeadingStyle}>Section 04: Finance</h3>
+              <div style={{ fontWeight: 700, marginBottom: 6 }}>Incomes *</div>
+              <table style={tblStyle}>
+                <thead>
+                  <tr>
+                    <th style={thStyle}>What?</th>
+                    <th style={thStyle}>Received Date</th>
+                    <th style={thStyle}>Amount ({report.currency})</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.incomes.map((inc) => (
+                    <tr key={inc.id}>
+                      <td style={tdStyle}>{inc.what}</td>
+                      <td style={tdStyle}>{inc.date}</td>
+                      <td style={{ ...tdStyle, textAlign: 'right' }}>{inc.amount}</td>
+                    </tr>
+                  ))}
+                  <tr style={{ fontWeight: 700, background: '#f3f4f6' }}>
+                    <td style={tdStyle}>Total Income</td>
+                    <td style={tdStyle} />
+                    <td style={{ ...tdStyle, textAlign: 'right' }}>
+                      {report.currency} {totals.totalIncome.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+              <div style={{ fontWeight: 700, marginBottom: 6 }}>Expenses *</div>
+              <table style={tblStyle}>
+                <thead>
+                  <tr>
+                    <th style={thStyle}>What?</th>
+                    <th style={thStyle}>Paid Date</th>
+                    <th style={thStyle}>Amount ({report.currency})</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.expenses.map((exp) => (
+                    <tr key={exp.id}>
+                      <td style={tdStyle}>{exp.what}</td>
+                      <td style={tdStyle}>{exp.date}</td>
+                      <td style={{ ...tdStyle, textAlign: 'right' }}>{exp.amount}</td>
+                    </tr>
+                  ))}
+                  <tr style={{ fontWeight: 700, background: '#f3f4f6' }}>
+                    <td style={tdStyle}>Total Expenses</td>
+                    <td style={tdStyle} />
+                    <td style={{ ...tdStyle, textAlign: 'right' }}>
+                      {report.currency} {totals.totalExpense.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            {/* PAGE 6: SECTION 05 */}
+            <div className="doc-page" data-doc-page data-preview-section="sec05" style={{ ...pageStyle, marginBottom: 24 }}>
+              <div className="doc-page-border" />
+              {renderPageHeader()}
+              <h3 style={sectionHeadingStyle}>Section 05: Planning</h3>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>Project Planning *</div>
+              <div style={boxStyle}>{report.projectPlanning}</div>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>Public Relations Plan *</div>
+              <ol style={{ margin: '0 0 14px 20px', padding: 0, fontSize: 12.5 }}>
+                {report.prPlanTimeline.filter(Boolean).map((p, i) => (
+                  <li key={i} style={{ marginBottom: 3 }}>{p}</li>
+                ))}
+              </ol>
+              <div style={{ fontWeight: 700, marginBottom: 6 }}>Public Relations Links *</div>
+              <table style={tblStyle}>
+                <thead>
+                  <tr>
+                    <th style={thStyle}>URL</th>
+                    <th style={thStyle}>Phase</th>
+                    <th style={thStyle}>Paid</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.prLinks.map((l) => (
+                    <tr key={l.id}>
+                      <td style={tdStyle}>{l.url}</td>
+                      <td style={tdStyle}>{l.phase || 'Choose an item.'}</td>
+                      <td style={tdStyle}>{l.paid || 'Choose an item.'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* PAGE 7: SECTION 06 */}
+            <div className="doc-page" data-doc-page data-preview-section="sec06" style={{ ...pageStyle, marginBottom: 24 }}>
+              <div className="doc-page-border" />
+              {renderPageHeader()}
+              <h3 style={sectionHeadingStyle}>Section 06: Stakeholders</h3>
+              <table style={{ ...tblStyle, width: '60%' }}>
+                <thead>
+                  <tr>
+                    <th style={thStyle}>Beneficiaries</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.beneficiaries.map((b, i) => (
+                    <tr key={i}>
+                      <td style={tdStyle}>{b || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <table style={{ ...tblStyle, width: '60%' }}>
+                <thead>
+                  <tr>
+                    <th style={thStyle}>Partners</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.partners.map((p, i) => (
+                    <tr key={i}>
+                      <td style={tdStyle}>{p || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* PAGE 8: SECTION 07 */}
+            <div className="doc-page" data-doc-page data-preview-section="sec07" style={{ ...pageStyle, marginBottom: 24 }}>
+              <div className="doc-page-border" />
+              {renderPageHeader()}
+              <h3 style={sectionHeadingStyle}>Section 07: Outcomes & Scope</h3>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>Project Outcomes: Short term</div>
+              <div style={boxStyle}>{report.shortTermOutcomes}</div>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>Project Outcomes: Long term</div>
+              <div style={boxStyle}>{report.longTermOutcomes}</div>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>Scope for Improvement</div>
+              <div style={boxStyle}>{report.scopeForImprovement}</div>
+            </div>
+
+            {/* PAGE 9: SECTION 08 */}
+            <div className="doc-page" data-doc-page data-preview-section="sec08" style={{ ...pageStyle, marginBottom: 24 }}>
+              <div className="doc-page-border" />
+              {renderPageHeader()}
+              <h3 style={sectionHeadingStyle}>Section 08: Photographs</h3>
+              {design.removeTemplateInstructions === false && (
+                <div style={{ fontSize: 12, marginBottom: 12 }}>
+                  Attach all photographs from event (pre/during/post) — {report.photos.length} photo(s) ({report.photoLayoutMode === 'free' ? 'Free Canvas' : `${report.photoPreset}/page preset`})
+                </div>
+              )}
+              {report.photos.length === 0 ? (
+                <div style={{ color: '#6b7280', fontStyle: 'italic', fontSize: 12.5 }}>No photographs added yet.</div>
+              ) : (
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: report.photoPreset >= 4 ? '1fr 1fr' : '1fr',
+                    gap: 12,
+                  }}
+                >
+                  {report.photos.slice(0, 6).map((p) => (
+                    <div key={p.id} style={{ textAlign: 'center' }}>
+                      <img
+                        src={p.dataUrl}
+                        alt={p.caption || p.fileName}
+                        style={{ maxWidth: '100%', maxHeight: 220, objectFit: 'contain', borderRadius: 3 }}
+                      />
+                      {p.caption && <div style={{ fontSize: 11, fontStyle: 'italic', marginTop: 4 }}>{p.caption}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* PAGE 10: ANNUAL REPORT SUMMARY */}
+            <div className="doc-page" data-doc-page data-preview-section="summary" style={pageStyle}>
+              <div className="doc-page-border" />
+              {renderPageHeader()}
+              <h3 style={{ textAlign: 'center', fontSize: 20, fontWeight: 700, textDecoration: 'underline', marginBottom: 16 }}>
+                ANNUAL REPORT SUMMARY
+              </h3>
+              {design.removeTemplateInstructions === false && report.annualSummary.keepInstructions && (
+                <div style={{ marginBottom: 18, fontSize: 13 }}>
+                  <div style={{ fontWeight: 600, marginBottom: 6 }}>WHAT NEEDS TO BE INCLUDED:</div>
+                  <ul style={{ margin: '0 0 0 22px', padding: 0 }}>
+                    <li>The project chairs.</li>
+                    <li>The total number of participants.</li>
+                    <li>The total number of volunteer hours.</li>
+                    <li>The sustainable development goals met.</li>
+                    <li>Overall description of the project (small paragraph)</li>
+                  </ul>
+                </div>
+              )}
+              <div style={{ fontSize: 13, lineHeight: 1.7 }}>
+                <div>
+                  <strong>Project Chairs:</strong>{' '}
+                  {report.annualSummary.chairsOverride ?? (report.chairs.filter(Boolean).join(', ') || '—')}
+                </div>
+                <div>
+                  <strong>Total Participants:</strong>{' '}
+                  {report.annualSummary.totalParticipantsOverride ?? totals.totalParticipants}
+                </div>
+                <div>
+                  <strong>Total Volunteer Hours:</strong>{' '}
+                  {report.annualSummary.totalVolunteerHoursOverride ?? totals.totalVolunteerHours}
+                </div>
+                <div>
+                  <strong>Sustainable Development Goals Met:</strong>{' '}
+                  {report.annualSummary.sdgsMetOverride ?? (totals.sdgsMetSummary || 'None selected')}
+                </div>
+                <div style={{ marginTop: 10 }}>
+                  <strong>Overall Description:</strong>
+                  <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', wordBreak: 'break-word', marginTop: 4 }}>
+                    {report.annualSummary.shortDescription.trim() ||
+                      report.projectDescription.trim().slice(0, 400) ||
+                      '—'}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+};

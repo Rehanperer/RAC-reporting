@@ -1,0 +1,1761 @@
+import React from 'react';
+import { Plus, Trash2, RotateCcw, Users, AlertTriangle } from 'lucide-react';
+import {
+  computeReportTotals,
+  parseNumericValue,
+  type AuditIssue,
+  type ClubDirectory,
+  type CurrencyCode,
+  type ReportData,
+  type TemplateMetadata,
+} from '../../../../shared/types';
+import { countWords, detectPrPlatform } from '../../../../shared/audit';
+
+export type SectionId =
+  | 'cover'
+  | 'sec01'
+  | 'sec02'
+  | 'sec03'
+  | 'sec04'
+  | 'sec05'
+  | 'sec06'
+  | 'sec07'
+  | 'sec08'
+  | 'summary';
+
+interface FormSectionProps {
+  section: SectionId;
+  report: ReportData;
+  metadata: TemplateMetadata | null;
+  directory: ClubDirectory;
+  sectionIssues: AuditIssue[];
+  highlightedSubSection: string | null;
+  onOpenDirectory: () => void;
+  onChange: (updater: (prev: ReportData) => ReportData) => void;
+}
+
+const WordCount: React.FC<{ text: string }> = ({ text }) => {
+  const words = countWords(text);
+  return (
+    <span className="word-count-badge">
+      {words} {words === 1 ? 'word' : 'words'}
+    </span>
+  );
+};
+
+const CURRENCIES: CurrencyCode[] = ['LKR', 'USD', 'AUD', 'GBP', 'EUR', 'INR'];
+
+function uid(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export const FormSections: React.FC<FormSectionProps> = ({
+  section,
+  report,
+  metadata,
+  directory,
+  sectionIssues,
+  highlightedSubSection,
+  onOpenDirectory,
+  onChange,
+}) => {
+  const totals = computeReportTotals(report);
+
+  const setField = <K extends keyof ReportData>(key: K, value: ReportData[K]) => {
+    onChange((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const actionableIssues = sectionIssues.filter(
+    (i) => i.severity === 'mandatory' || i.severity === 'warning'
+  );
+
+  const renderSectionIssueBanner = () => {
+    if (actionableIssues.length === 0) return null;
+    const hasMandatory = actionableIssues.some((i) => i.severity === 'mandatory');
+    return (
+      <div className={`section-audit-banner ${hasMandatory ? 'mandatory' : 'warning'}`}>
+        <div className="section-audit-banner-title">
+          <AlertTriangle size={14} />
+          <span>
+            {actionableIssues.length} item{actionableIssues.length === 1 ? '' : 's'} to review in this section
+          </span>
+        </div>
+        <ul>
+          {actionableIssues.map((iss) => (
+            <li key={iss.id}>
+              <strong>{iss.field}:</strong> {iss.message}
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  };
+
+  const subCardClass = (subId: string) =>
+    `card${highlightedSubSection === subId ? ' card-highlight-flash' : ''}`;
+
+  if (section === 'cover') {
+    return (
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h2 className="card-title">Cover Page & Report Settings</h2>
+            <p className="card-subtitle">
+              Project Name appears on both the Cover Page and Section 01.
+            </p>
+          </div>
+        </div>
+        <div className="field-grid">
+          <div className="field field-full">
+            <label>
+              Project Name <span className="req-star">*</span>
+            </label>
+            <input
+              className="input"
+              placeholder="e.g., Green Campus Initiative 2026"
+              value={report.projectName}
+              onChange={(e) => setField('projectName', e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label>Saved Report Label (App Sidebar Only)</label>
+            <input
+              className="input"
+              placeholder="Untitled Project Report"
+              value={report.title}
+              onChange={(e) => setField('title', e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label>Report Currency (Section 04 Finance)</label>
+            <select
+              className="select"
+              value={report.currency}
+              onChange={(e) => setField('currency', e.target.value as CurrencyCode)}
+            >
+              {CURRENCIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (section === 'sec01') {
+    const dateOrderBad =
+      Boolean(report.projectDate && report.projectInitiatedDate) &&
+      report.projectInitiatedDate > report.projectDate;
+    return (
+      <>
+      {renderSectionIssueBanner()}
+      <div className="card" data-subsection="sec01-main">
+        <div className="card-header">
+          <div>
+            <h2 className="card-title">Section 01: Initial</h2>
+            <p className="card-subtitle">
+              Fields marked with <span className="req-star">*</span> are mandatory in the template.
+            </p>
+          </div>
+        </div>
+        <div className="field-grid">
+          <div className="field field-full">
+            <label>
+              Project Name <span className="req-star">*</span>
+            </label>
+            <input
+              className={`input${!report.projectName.trim() ? ' field-issue-err' : ''}`}
+              value={report.projectName}
+              onChange={(e) => setField('projectName', e.target.value)}
+              placeholder="Synced with Cover Page"
+            />
+          </div>
+          <div className="field">
+            <label>
+              Project Type <span className="req-star">*</span>
+            </label>
+            <input
+              className={`input${!report.projectType.trim() ? ' field-issue-err' : ''}`}
+              list="project-type-suggestions"
+              value={report.projectType}
+              onChange={(e) => setField('projectType', e.target.value)}
+              placeholder="Type project type (e.g., Club Project, Joint Project...)"
+            />
+            <datalist id="project-type-suggestions">
+              {(metadata?.projectTypes ?? [
+                { displayText: 'Club Project', value: 'Club Project' },
+                { displayText: 'Joint Project', value: 'Joint Project' },
+                { displayText: 'District Project', value: 'District Project' },
+              ]).map((opt) => (
+                <option key={opt.value} value={opt.value} />
+              ))}
+            </datalist>
+          </div>
+          <div className="field">
+            <label>
+              Clubs <span className="req-star">*</span>
+            </label>
+            <input
+              className={`input${!report.clubs.trim() ? ' field-issue-err' : ''}`}
+              list="dir-clubs-list"
+              value={report.clubs}
+              onChange={(e) => setField('clubs', e.target.value)}
+              placeholder="Rotaract Club of Edith Cowan University"
+            />
+            <datalist id="dir-clubs-list">
+              {directory.rotaractClubs.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+          </div>
+          <div className="field">
+            <label>
+              Project Date <span className="req-star">*</span>
+            </label>
+            <input
+              type="date"
+              className={`input${!report.projectDate.trim() ? ' field-issue-err' : dateOrderBad ? ' field-issue-warn' : ''}`}
+              value={report.projectDate}
+              onChange={(e) => setField('projectDate', e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label>
+              Project Initiated Date <span className="req-star">*</span>
+            </label>
+            <input
+              type="date"
+              className={`input${!report.projectInitiatedDate.trim() ? ' field-issue-err' : dateOrderBad ? ' field-issue-warn' : ''}`}
+              value={report.projectInitiatedDate}
+              onChange={(e) => setField('projectInitiatedDate', e.target.value)}
+            />
+            {dateOrderBad && (
+              <span className="field-inline-warn">Initiated date is after the project date.</span>
+            )}
+          </div>
+          <div className="field field-full">
+            <label>
+              Venue <span className="req-star">*</span>
+            </label>
+            <input
+              className={`input${!report.venue.trim() ? ' field-issue-err' : ''}`}
+              value={report.venue}
+              onChange={(e) => setField('venue', e.target.value)}
+              placeholder="Location or Online Platform"
+            />
+          </div>
+          <div className="field">
+            <label>
+              Avenue <span className="req-star">*</span>
+            </label>
+            <select
+              className={`select${!report.avenue.trim() ? ' field-issue-err' : ''}`}
+              value={report.avenue}
+              onChange={(e) => setField('avenue', e.target.value)}
+            >
+              <option value="">Select Avenue...</option>
+              {(metadata?.avenues ?? []).map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.displayText}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label>Secondary Avenue</label>
+            <select
+              className="select"
+              value={report.secondaryAvenue}
+              onChange={(e) => setField('secondaryAvenue', e.target.value)}
+            >
+              {(metadata?.secondaryAvenues ?? []).map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.displayText}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </div>
+      </>
+    );
+  }
+
+  if (section === 'sec02') {
+    const obj2Mismatch = Boolean(report.objective2.trim()) !== Boolean(report.howObjective2Met.trim());
+    const obj3Mismatch = Boolean(report.objective3.trim()) !== Boolean(report.howObjective3Met.trim());
+    return (
+      <>
+        {renderSectionIssueBanner()}
+        <div className={subCardClass('sec02-desc')} data-subsection="sec02-desc">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">Section 02: Description & Focus Areas</h2>
+              <p className="card-subtitle">
+                Supports multi-line paragraphs, bullet lists (- item), Sinhala, Tamil, RTL, and emoji.
+              </p>
+            </div>
+          </div>
+          <div className="field">
+            <div className="field-label-row">
+              <label>
+                Project Description <span className="req-star">*</span>
+              </label>
+              <WordCount text={report.projectDescription} />
+            </div>
+            <textarea
+              className="textarea"
+              rows={5}
+              value={report.projectDescription}
+              onChange={(e) => setField('projectDescription', e.target.value)}
+              placeholder="Describe the project, context, and key activities..."
+            />
+          </div>
+          <div className="field">
+            <div className="field-label-row">
+              <label>
+                1. Focus Area 1 <span className="req-star">*</span>
+              </label>
+              <WordCount text={report.focusArea1} />
+            </div>
+            <textarea
+              className="textarea"
+              rows={2}
+              value={report.focusArea1}
+              onChange={(e) => setField('focusArea1', e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <div className="field-label-row">
+              <label>2. Focus Area 2 (Optional)</label>
+              <WordCount text={report.focusArea2} />
+            </div>
+            <textarea
+              className="textarea"
+              rows={2}
+              value={report.focusArea2}
+              onChange={(e) => setField('focusArea2', e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <div className="field-label-row">
+              <label>3. Focus Area 3 (Optional)</label>
+              <WordCount text={report.focusArea3} />
+            </div>
+            <textarea
+              className="textarea"
+              rows={2}
+              value={report.focusArea3}
+              onChange={(e) => setField('focusArea3', e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <div className="field-label-row">
+              <label>
+                Overall Goals and Takeaways <span className="req-star">*</span>
+              </label>
+              <WordCount text={report.overallGoalsAndTakeaways} />
+            </div>
+            <textarea
+              className="textarea"
+              rows={3}
+              value={report.overallGoalsAndTakeaways}
+              onChange={(e) => setField('overallGoalsAndTakeaways', e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className={subCardClass('sec02-obj')} data-subsection="sec02-obj">
+          <div className="card-header">
+            <h2 className="card-title">Project Objectives & How They Were Met</h2>
+          </div>
+          {[
+            { idx: 1, objKey: 'objective1' as const, metKey: 'howObjective1Met' as const, req: true, mismatch: false },
+            { idx: 2, objKey: 'objective2' as const, metKey: 'howObjective2Met' as const, req: false, mismatch: obj2Mismatch },
+            { idx: 3, objKey: 'objective3' as const, metKey: 'howObjective3Met' as const, req: false, mismatch: obj3Mismatch },
+          ].map(({ idx, objKey, metKey, req, mismatch }) => (
+            <div className="field-grid" key={idx} style={{ marginBottom: 14 }}>
+              <div className="field">
+                <label>
+                  Objective {idx} {req && <span className="req-star">*</span>}
+                </label>
+                <textarea
+                  className={`textarea${mismatch && !report[objKey].trim() ? ' field-issue-warn' : ''}`}
+                  rows={3}
+                  value={report[objKey]}
+                  onChange={(e) => setField(objKey, e.target.value)}
+                  placeholder={idx === 1 ? 'Ex – Enhance Fellowship among club members' : ''}
+                />
+                {mismatch && !report[objKey].trim() && (
+                  <span className="field-inline-warn">Fill Objective {idx} to match "How Objective {idx} was met".</span>
+                )}
+              </div>
+              <div className="field">
+                <label>
+                  How Objective {idx} was met {req && <span className="req-star">*</span>}
+                </label>
+                <textarea
+                  className={`textarea${mismatch && !report[metKey].trim() ? ' field-issue-warn' : ''}`}
+                  rows={3}
+                  value={report[metKey]}
+                  onChange={(e) => setField(metKey, e.target.value)}
+                  placeholder={idx === 1 ? 'Ex – Conducting interactive ice-breaker sessions' : ''}
+                />
+                {mismatch && !report[metKey].trim() && (
+                  <span className="field-inline-warn">Explain how Objective {idx} was met.</span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className={subCardClass('sec02-sdg')} data-subsection="sec02-sdg">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">
+                Sustainable Development Goals <span className="req-star">*</span>
+              </h2>
+              <p className="card-subtitle">
+                Tip: Copy + Paste Section 2 (Project Description & Objectives) into ChatGPT to identify the relevant Sustainable Development Goals and sub-goals ({totals.sdgsMetCount} selected — hint is hidden on export).
+              </p>
+            </div>
+          </div>
+          <div className="table-scroll" tabIndex={0} role="region" aria-label="Sustainable Development Goals">
+          <table className="data-table" style={{ minWidth: 500 }}>
+            <thead>
+              <tr>
+                <th style={{ width: 76 }}>SDG</th>
+                <th style={{ width: 185 }}>Main Goal</th>
+                <th>Sub-Goal (Template Dropdown)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(metadata?.sdgs ?? []).map((sdg) => (
+                <tr key={sdg.number}>
+                  <td style={{ fontWeight: 600 }}>{sdg.label}</td>
+                  <td>{sdg.mainGoal}</td>
+                  <td>
+                    <select
+                      className="select"
+                      value={report.sdgSelections[sdg.number] || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onChange((prev) => ({
+                          ...prev,
+                          sdgSelections: { ...prev.sdgSelections, [sdg.number]: val },
+                        }));
+                      }}
+                    >
+                      <option value="">— Not applicable —</option>
+                      {sdg.options.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.displayText}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          </div>
+        </div>
+
+        <div className={subCardClass('sec02-rotary')} data-subsection="sec02-rotary">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">
+                Rotary Focus Areas <span className="req-star">*</span> & Other Goals
+              </h2>
+              <p className="card-subtitle">
+                Tip: Copy + Paste Section 2 into ChatGPT to identify the relevant Rotary Focus Areas (hint is hidden on export).
+              </p>
+            </div>
+          </div>
+          <div className="field-grid cols-3" style={{ marginBottom: 14 }}>
+            {[0, 1, 2].map((idx) => (
+              <div className="field" key={idx}>
+                <label>
+                  Rotary Focus Area {idx + 1} {idx === 0 && <span className="req-star">*</span>}
+                </label>
+                <select
+                  className="select"
+                  value={report.rotaryFocusAreas[idx]}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    onChange((prev) => {
+                      const next: [string, string, string] = [...prev.rotaryFocusAreas] as [string, string, string];
+                      next[idx] = val;
+                      return { ...prev, rotaryFocusAreas: next };
+                    });
+                  }}
+                >
+                  <option value="">Choose an item...</option>
+                  {(metadata?.rotaryFocusAreas ?? []).map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.displayText}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+          </div>
+          <div className="field">
+            <label>Other Goals (Optional)</label>
+            <textarea
+              className="textarea"
+              rows={3}
+              value={report.otherGoals}
+              onChange={(e) => setField('otherGoals', e.target.value)}
+              placeholder="Any additional district or club goals..."
+            />
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  if (section === 'sec03') {
+    const memberByName = new Map(
+      directory.members.map((m) => [m.name.toLowerCase(), m])
+    );
+
+    const quickAddCommitteeMember = (name: string, defaultRole: string) => {
+      onChange((prev) => {
+        const emptyIdx = prev.committee.findIndex((c) => !c.name.trim() && !c.role.trim());
+        if (emptyIdx >= 0) {
+          return {
+            ...prev,
+            committee: prev.committee.map((c, i) =>
+              i === emptyIdx ? { ...c, name, role: defaultRole } : c
+            ),
+          };
+        }
+        return {
+          ...prev,
+          committee: [...prev.committee, { id: uid('c'), name, role: defaultRole, volunteerHours: '' }],
+        };
+      });
+    };
+
+    const quickAddRotaractClub = (clubName: string) => {
+      onChange((prev) => {
+        if (prev.rotaractAttendance.some((r) => r.clubName.toLowerCase() === clubName.toLowerCase())) {
+          return prev;
+        }
+        const emptyIdx = prev.rotaractAttendance.findIndex((r) => !r.clubName.trim());
+        if (emptyIdx >= 0) {
+          return {
+            ...prev,
+            rotaractAttendance: prev.rotaractAttendance.map((r, i) =>
+              i === emptyIdx ? { ...r, clubName } : r
+            ),
+          };
+        }
+        return {
+          ...prev,
+          rotaractAttendance: [...prev.rotaractAttendance, { id: uid('ra'), clubName, count: '' }],
+        };
+      });
+    };
+
+    const nameCounts = new Map<string, number>();
+    for (const cm of report.committee) {
+      const k = cm.name.trim().toLowerCase();
+      if (k) nameCounts.set(k, (nameCounts.get(k) ?? 0) + 1);
+    }
+
+    return (
+      <>
+        {renderSectionIssueBanner()}
+        <datalist id="dir-members-list">
+          {directory.members.map((m) => (
+            <option key={m.id} value={m.name}>{m.defaultRole ? `${m.name} (${m.defaultRole})` : m.name}</option>
+          ))}
+        </datalist>
+        <datalist id="dir-clubs-att-list">
+          {directory.rotaractClubs.map((c) => (
+            <option key={c} value={c} />
+          ))}
+        </datalist>
+
+        <div className={subCardClass('sec03-chairs')} data-subsection="sec03-chairs">
+          <div className="card-header">
+            <h2 className="card-title">Project Chairs</h2>
+            <button type="button" className="btn btn-sm" onClick={onOpenDirectory}>
+              <Users size={13} /> Club Directory ({directory.members.length})
+            </button>
+          </div>
+          <div className="field-grid cols-3">
+            {[0, 1, 2].map((idx) => (
+              <div className="field" key={idx}>
+                <label>
+                  Project Chair 0{idx + 1} {idx === 0 && <span className="req-star">*</span>}
+                </label>
+                <input
+                  className="input"
+                  list="dir-members-list"
+                  value={report.chairs[idx]}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    onChange((prev) => {
+                      const next: [string, string, string] = [...prev.chairs] as [string, string, string];
+                      next[idx] = val;
+                      return { ...prev, chairs: next };
+                    });
+                  }}
+                  placeholder={idx === 0 ? 'Lead Project Chair' : 'Optional co-chair'}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className={subCardClass('sec03-committee')} data-subsection="sec03-committee">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">
+                Project Committee <span className="req-star">*</span>
+              </h2>
+              <p className="card-subtitle">Rows expand automatically in the DOCX with repeated headers.</p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() =>
+                onChange((prev) => ({
+                  ...prev,
+                  committee: [...prev.committee, { id: uid('c'), name: '', role: '', volunteerHours: '' }],
+                }))
+              }
+            >
+              <Plus size={14} /> Add Member
+            </button>
+          </div>
+
+          {directory.members.length > 0 && (
+            <div className="dir-chips" style={{ marginBottom: 10 }}>
+              <span className="dir-chips-label">Quick add:</span>
+              {directory.members.slice(0, 10).map((dm) => (
+                <button
+                  key={dm.id}
+                  type="button"
+                  className="dir-chip"
+                  onClick={() => quickAddCommitteeMember(dm.name, dm.defaultRole)}
+                  title={dm.defaultRole ? `Add ${dm.name} as ${dm.defaultRole}` : `Add ${dm.name}`}
+                >
+                  + {dm.name}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="table-scroll" tabIndex={0} role="region" aria-label="Project Committee">
+          <table className="data-table" style={{ minWidth: 460 }}>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Job Role</th>
+                <th style={{ width: 130 }}>Volunteer Hours</th>
+                <th style={{ width: 42 }} />
+              </tr>
+            </thead>
+            <tbody>
+              {report.committee.map((m, idx) => {
+                const nm = m.name.trim();
+                const isDup = nm.length > 0 && (nameCounts.get(nm.toLowerCase()) ?? 0) > 1;
+                const missingRole = nm.length > 0 && !m.role.trim();
+                const badHours = nm.length > 0 && parseNumericValue(m.volunteerHours) <= 0;
+                return (
+                <tr key={m.id} className={isDup || missingRole || badHours ? 'row-issue-warn' : ''}>
+                  <td>
+                    <input
+                      className={`input${isDup ? ' field-issue-warn' : ''}`}
+                      list="dir-members-list"
+                      title={isDup ? `Duplicate member name: "${nm}"` : undefined}
+                      value={m.name}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const matched = memberByName.get(val.trim().toLowerCase());
+                        onChange((prev) => ({
+                          ...prev,
+                          committee: prev.committee.map((x, i) =>
+                            i === idx
+                              ? { ...x, name: val, role: !x.role.trim() && matched?.defaultRole ? matched.defaultRole : x.role }
+                              : x
+                          ),
+                        }));
+                      }}
+                    />
+                    {isDup && <span className="field-inline-warn">Duplicate name</span>}
+                  </td>
+                  <td>
+                    <input
+                      className={`input${missingRole ? ' field-issue-warn' : ''}`}
+                      value={m.role}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onChange((prev) => ({
+                          ...prev,
+                          committee: prev.committee.map((x, i) => (i === idx ? { ...x, role: val } : x)),
+                        }));
+                      }}
+                    />
+                    {missingRole && <span className="field-inline-warn">Missing role</span>}
+                  </td>
+                  <td>
+                    <input
+                      className={`input${badHours ? ' field-issue-warn' : ''}`}
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={m.volunteerHours}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onChange((prev) => ({
+                          ...prev,
+                          committee: prev.committee.map((x, i) => (i === idx ? { ...x, volunteerHours: val } : x)),
+                        }));
+                      }}
+                    />
+                    {badHours && <span className="field-inline-warn">0 / blank hrs</span>}
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="btn btn-icon btn-danger"
+                      title="Remove row"
+                      onClick={() =>
+                        onChange((prev) => ({
+                          ...prev,
+                          committee: prev.committee.length > 1 ? prev.committee.filter((_, i) => i !== idx) : prev.committee,
+                        }))
+                      }
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </td>
+                </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          </div>
+          <div className="summary-strip">
+            <div className="stat-chip">
+              <span className="stat-chip-label">Committee Count</span>
+              <span className="stat-chip-val">{report.committee.filter((m) => m.name.trim()).length}</span>
+            </div>
+            <div className="stat-chip">
+              <span className="stat-chip-label">Total Volunteer Hours</span>
+              <span className="stat-chip-val">{totals.totalVolunteerHours}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className={subCardClass('sec03-rotaract')} data-subsection="sec03-rotaract">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">
+                Project Attendance <span className="req-star">*</span>
+              </h2>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+            <div style={{ minWidth: 0 }}>
+              <strong>Rotaract Clubs</strong>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                List down all the Rotaract clubs that attended and number of participants for each club.
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() =>
+                onChange((prev) => ({
+                  ...prev,
+                  rotaractAttendance: [...prev.rotaractAttendance, { id: uid('ra'), clubName: '', count: '' }],
+                }))
+              }
+            >
+              <Plus size={14} /> Add Club
+            </button>
+          </div>
+          {directory.rotaractClubs.length > 0 && (
+            <div className="dir-chips" style={{ marginBottom: 8 }}>
+              <span className="dir-chips-label">Saved clubs:</span>
+              {directory.rotaractClubs.slice(0, 8).map((cn) => (
+                <button
+                  key={cn}
+                  type="button"
+                  className="dir-chip"
+                  onClick={() => quickAddRotaractClub(cn)}
+                >
+                  + {cn}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="table-scroll" tabIndex={0} role="region" aria-label="Rotaract Club Attendance" style={{ marginBottom: 16 }}>
+          <table className="data-table" style={{ minWidth: 340 }}>
+            <thead>
+              <tr>
+                <th>Rotaract Club Name</th>
+                <th style={{ width: 140 }}>No. of Attendance</th>
+                <th style={{ width: 42 }} />
+              </tr>
+            </thead>
+            <tbody>
+              {report.rotaractAttendance.map((r, idx) => {
+                const missingCount = Boolean(r.clubName.trim() && !r.count.trim());
+                return (
+                <tr key={r.id} className={missingCount ? 'row-issue-warn' : ''}>
+                  <td>
+                    <input
+                      className="input"
+                      list="dir-clubs-att-list"
+                      value={r.clubName}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onChange((prev) => ({
+                          ...prev,
+                          rotaractAttendance: prev.rotaractAttendance.map((x, i) =>
+                            i === idx ? { ...x, clubName: val } : x
+                          ),
+                        }));
+                      }}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      className={`input${missingCount ? ' field-issue-warn' : ''}`}
+                      type="number"
+                      min="0"
+                      value={r.count}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onChange((prev) => ({
+                          ...prev,
+                          rotaractAttendance: prev.rotaractAttendance.map((x, i) =>
+                            i === idx ? { ...x, count: val } : x
+                          ),
+                        }));
+                      }}
+                    />
+                    {missingCount && <span className="field-inline-warn">Enter count</span>}
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="btn btn-icon btn-danger"
+                      onClick={() =>
+                        onChange((prev) => ({
+                          ...prev,
+                          rotaractAttendance:
+                            prev.rotaractAttendance.length > 1
+                              ? prev.rotaractAttendance.filter((_, i) => i !== idx)
+                              : prev.rotaractAttendance,
+                        }))
+                      }
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </td>
+                </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          </div>
+
+          <div className="field" data-subsection="sec03-other" style={{ maxWidth: 260, marginBottom: 16 }}>
+            <label>District Steering Committee Attendance</label>
+            <input
+              className="input"
+              type="number"
+              min="0"
+              value={report.dscAttendance}
+              onChange={(e) => setField('dscAttendance', e.target.value)}
+              placeholder="0"
+            />
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+            <strong>Other Project Attendance (Rotary / Interact / Corporate / Other)</strong>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() =>
+                onChange((prev) => ({
+                  ...prev,
+                  otherAttendance: [...prev.otherAttendance, { id: uid('oa'), clubName: '', count: '' }],
+                }))
+              }
+            >
+              <Plus size={14} /> Add Group
+            </button>
+          </div>
+          <div className="table-scroll" tabIndex={0} role="region" aria-label="Other Project Attendance">
+          <table className="data-table" style={{ minWidth: 340 }}>
+            <thead>
+              <tr>
+                <th>Other Club / Organization</th>
+                <th style={{ width: 140 }}>No. of Attendance</th>
+                <th style={{ width: 42 }} />
+              </tr>
+            </thead>
+            <tbody>
+              {report.otherAttendance.map((r, idx) => (
+                <tr key={r.id}>
+                  <td>
+                    <input
+                      className="input"
+                      value={r.clubName}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onChange((prev) => ({
+                          ...prev,
+                          otherAttendance: prev.otherAttendance.map((x, i) =>
+                            i === idx ? { ...x, clubName: val } : x
+                          ),
+                        }));
+                      }}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      className="input"
+                      type="number"
+                      min="0"
+                      value={r.count}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onChange((prev) => ({
+                          ...prev,
+                          otherAttendance: prev.otherAttendance.map((x, i) =>
+                            i === idx ? { ...x, count: val } : x
+                          ),
+                        }));
+                      }}
+                    />
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="btn btn-icon btn-danger"
+                      onClick={() =>
+                        onChange((prev) => ({
+                          ...prev,
+                          otherAttendance:
+                            prev.otherAttendance.length > 1
+                              ? prev.otherAttendance.filter((_, i) => i !== idx)
+                              : prev.otherAttendance,
+                        }))
+                      }
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          </div>
+
+          <div className="summary-strip">
+            <div className="stat-chip">
+              <span className="stat-chip-label">Rotaract</span>
+              <span className="stat-chip-val">{totals.rotaractParticipants}</span>
+            </div>
+            <div className="stat-chip">
+              <span className="stat-chip-label">DSC</span>
+              <span className="stat-chip-val">{totals.dscParticipants}</span>
+            </div>
+            <div className="stat-chip">
+              <span className="stat-chip-label">Other</span>
+              <span className="stat-chip-val">{totals.otherParticipants}</span>
+            </div>
+            <div className="stat-chip">
+              <span className="stat-chip-label">Total Participants</span>
+              <span className="stat-chip-val">{totals.totalParticipants}</span>
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  if (section === 'sec04') {
+    const fmt = (n: number) =>
+      `${report.currency} ${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+    return (
+      <>
+        {renderSectionIssueBanner()}
+        <div className={subCardClass('sec04-incomes')} data-subsection="sec04-incomes">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">Section 04: Finance</h2>
+              <p className="card-subtitle">Please attach receipts on e-mail when submitting.</p>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Currency:</span>
+              <select
+                className="select"
+                style={{ width: 96 }}
+                value={report.currency}
+                onChange={(e) => setField('currency', e.target.value as CurrencyCode)}
+              >
+                {CURRENCIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+            <strong>
+              Incomes <span className="req-star">*</span>
+            </strong>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() =>
+                onChange((prev) => ({
+                  ...prev,
+                  incomes: [...prev.incomes, { id: uid('inc'), what: '', date: '', amount: '' }],
+                }))
+              }
+            >
+              <Plus size={14} /> Add Income
+            </button>
+          </div>
+          <div className="table-scroll" tabIndex={0} role="region" aria-label="Incomes" style={{ marginBottom: 20 }}>
+          <table className="data-table" style={{ minWidth: 500 }}>
+            <thead>
+              <tr>
+                <th>What?</th>
+                <th style={{ width: 146 }}>Received Date</th>
+                <th style={{ width: 140 }}>Amount ({report.currency})</th>
+                <th style={{ width: 42 }} />
+              </tr>
+            </thead>
+            <tbody>
+              {report.incomes.map((row, idx) => {
+                const missWhat = Boolean(!row.what.trim() && row.amount.trim());
+                const missAmt = Boolean(row.what.trim() && !row.amount.trim());
+                return (
+                <tr key={row.id} className={missWhat || missAmt ? 'row-issue-warn' : ''}>
+                  <td>
+                    <input
+                      className={`input${missWhat ? ' field-issue-warn' : ''}`}
+                      value={row.what}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onChange((prev) => ({
+                          ...prev,
+                          incomes: prev.incomes.map((x, i) => (i === idx ? { ...x, what: val } : x)),
+                        }));
+                      }}
+                    />
+                    {missWhat && <span className="field-inline-warn">Missing description</span>}
+                  </td>
+                  <td>
+                    <input
+                      type="date"
+                      className="input"
+                      value={row.date}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onChange((prev) => ({
+                          ...prev,
+                          incomes: prev.incomes.map((x, i) => (i === idx ? { ...x, date: val } : x)),
+                        }));
+                      }}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      className={`input${missAmt ? ' field-issue-warn' : ''}`}
+                      type="number"
+                      step="0.01"
+                      value={row.amount}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onChange((prev) => ({
+                          ...prev,
+                          incomes: prev.incomes.map((x, i) => (i === idx ? { ...x, amount: val } : x)),
+                        }));
+                      }}
+                    />
+                    {missAmt && <span className="field-inline-warn">Missing amount</span>}
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="btn btn-icon btn-danger"
+                      onClick={() =>
+                        onChange((prev) => ({
+                          ...prev,
+                          incomes: prev.incomes.length > 1 ? prev.incomes.filter((_, i) => i !== idx) : prev.incomes,
+                        }))
+                      }
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </td>
+                </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          </div>
+
+          <div
+            data-subsection="sec04-expenses"
+            className={highlightedSubSection === 'sec04-expenses' ? 'card-highlight-flash' : ''}
+            style={{ borderRadius: 8, padding: highlightedSubSection === 'sec04-expenses' ? 6 : 0 }}
+          >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+            <strong>
+              Expenses <span className="req-star">*</span>
+            </strong>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() =>
+                onChange((prev) => ({
+                  ...prev,
+                  expenses: [...prev.expenses, { id: uid('exp'), what: '', date: '', amount: '' }],
+                }))
+              }
+            >
+              <Plus size={14} /> Add Expense
+            </button>
+          </div>
+          <div className="table-scroll" tabIndex={0} role="region" aria-label="Expenses">
+          <table className="data-table" style={{ minWidth: 500 }}>
+            <thead>
+              <tr>
+                <th>What?</th>
+                <th style={{ width: 146 }}>Paid Date</th>
+                <th style={{ width: 140 }}>Amount ({report.currency})</th>
+                <th style={{ width: 42 }} />
+              </tr>
+            </thead>
+            <tbody>
+              {report.expenses.map((row, idx) => {
+                const missWhat = Boolean(!row.what.trim() && row.amount.trim());
+                const missAmt = Boolean(row.what.trim() && !row.amount.trim());
+                return (
+                <tr key={row.id} className={missWhat || missAmt ? 'row-issue-warn' : ''}>
+                  <td>
+                    <input
+                      className={`input${missWhat ? ' field-issue-warn' : ''}`}
+                      value={row.what}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onChange((prev) => ({
+                          ...prev,
+                          expenses: prev.expenses.map((x, i) => (i === idx ? { ...x, what: val } : x)),
+                        }));
+                      }}
+                    />
+                    {missWhat && <span className="field-inline-warn">Missing description</span>}
+                  </td>
+                  <td>
+                    <input
+                      type="date"
+                      className="input"
+                      value={row.date}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onChange((prev) => ({
+                          ...prev,
+                          expenses: prev.expenses.map((x, i) => (i === idx ? { ...x, date: val } : x)),
+                        }));
+                      }}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      className={`input${missAmt ? ' field-issue-warn' : ''}`}
+                      type="number"
+                      step="0.01"
+                      value={row.amount}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onChange((prev) => ({
+                          ...prev,
+                          expenses: prev.expenses.map((x, i) => (i === idx ? { ...x, amount: val } : x)),
+                        }));
+                      }}
+                    />
+                    {missAmt && <span className="field-inline-warn">Missing amount</span>}
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="btn btn-icon btn-danger"
+                      onClick={() =>
+                        onChange((prev) => ({
+                          ...prev,
+                          expenses: prev.expenses.length > 1 ? prev.expenses.filter((_, i) => i !== idx) : prev.expenses,
+                        }))
+                      }
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </td>
+                </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          </div>
+          </div>
+
+          <div className="summary-strip">
+            <div className="stat-chip">
+              <span className="stat-chip-label">Total Income</span>
+              <span className="stat-chip-val">{fmt(totals.totalIncome)}</span>
+            </div>
+            <div className="stat-chip">
+              <span className="stat-chip-label">Total Expenses</span>
+              <span className="stat-chip-val">{fmt(totals.totalExpense)}</span>
+            </div>
+            <div className="stat-chip">
+              <span className="stat-chip-label">Net Balance</span>
+              <span
+                className="stat-chip-val"
+                style={{ color: totals.netBalance >= 0 ? 'var(--success)' : 'var(--danger)' }}
+              >
+                {fmt(totals.netBalance)}
+              </span>
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  if (section === 'sec05') {
+    return (
+      <>
+        {renderSectionIssueBanner()}
+        <div className={subCardClass('sec05-plan')} data-subsection="sec05-plan">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">
+                Section 05: Project Planning <span className="req-star">*</span>
+              </h2>
+              <p className="card-subtitle">Detailed plan about how the project was executed.</p>
+            </div>
+            <WordCount text={report.projectPlanning} />
+          </div>
+          <textarea
+            className="textarea"
+            rows={6}
+            value={report.projectPlanning}
+            onChange={(e) => setField('projectPlanning', e.target.value)}
+            placeholder="Outline planning meetings, task assignments, logistics, and execution timeline..."
+          />
+        </div>
+
+        <div className={subCardClass('sec05-timeline')} data-subsection="sec05-timeline">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">
+                Public Relations Plan & Content Timeline <span className="req-star">*</span>
+              </h2>
+              <p className="card-subtitle">Example only – Explain in detail for each point (helper text is removed on export).</p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() =>
+                onChange((prev) => ({ ...prev, prPlanTimeline: [...prev.prPlanTimeline, ''] }))
+              }
+            >
+              <Plus size={14} /> Add Point
+            </button>
+          </div>
+          {report.prPlanTimeline.map((item, idx) => (
+            <div key={idx} style={{ display: 'flex', gap: 8, marginBottom: 8, alignItems: 'center' }}>
+              <span style={{ width: 22, fontWeight: 600, color: 'var(--text-muted)' }}>{idx + 1}.</span>
+              <input
+                className="input"
+                value={item}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  onChange((prev) => ({
+                    ...prev,
+                    prPlanTimeline: prev.prPlanTimeline.map((x, i) => (i === idx ? val : x)),
+                  }));
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-icon btn-danger"
+                onClick={() =>
+                  onChange((prev) => ({
+                    ...prev,
+                    prPlanTimeline:
+                      prev.prPlanTimeline.length > 1
+                        ? prev.prPlanTimeline.filter((_, i) => i !== idx)
+                        : prev.prPlanTimeline,
+                  }))
+                }
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <div className={subCardClass('sec05-links')} data-subsection="sec05-links">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">
+                Public Relations Links <span className="req-star">*</span>
+              </h2>
+              <p className="card-subtitle">Each row keeps real Word dropdowns for Phase and Paid status.</p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() =>
+                onChange((prev) => ({
+                  ...prev,
+                  prLinks: [...prev.prLinks, { id: uid('pr'), url: '', phase: '', paid: '' }],
+                }))
+              }
+            >
+              <Plus size={14} /> Add Link
+            </button>
+          </div>
+          <div className="table-scroll" tabIndex={0} role="region" aria-label="Public Relations Links">
+          <table className="data-table" style={{ minWidth: 540 }}>
+            <thead>
+              <tr>
+                <th>URL (Instagram / TikTok / Facebook etc.)</th>
+                <th style={{ width: 165 }}>Pre / During / Post</th>
+                <th style={{ width: 110 }}>PR Paid</th>
+                <th style={{ width: 42 }} />
+              </tr>
+            </thead>
+            <tbody>
+              {report.prLinks.map((row, idx) => {
+                const u = row.url.trim();
+                const badProto = u.length > 0 && !/^https?:\/\//i.test(u);
+                const missPhase = u.length > 0 && !row.phase.trim();
+                const missPaid = u.length > 0 && !row.paid.trim();
+                return (
+                <tr key={row.id} className={badProto || missPhase || missPaid ? 'row-issue-warn' : ''}>
+                  <td>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <input
+                        className={`input${badProto ? ' field-issue-warn' : ''}`}
+                        placeholder="https://..."
+                        value={row.url}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          onChange((prev) => ({
+                            ...prev,
+                            prLinks: prev.prLinks.map((x, i) => (i === idx ? { ...x, url: val } : x)),
+                          }));
+                        }}
+                      />
+                      {detectPrPlatform(row.url) && (
+                        <span className="platform-badge">{detectPrPlatform(row.url)}</span>
+                      )}
+                    </div>
+                    {badProto && <span className="field-inline-warn">Missing https:// prefix</span>}
+                  </td>
+                  <td>
+                    <select
+                      className={`select${missPhase ? ' field-issue-warn' : ''}`}
+                      value={row.phase}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onChange((prev) => ({
+                          ...prev,
+                          prLinks: prev.prLinks.map((x, i) => (i === idx ? { ...x, phase: val } : x)),
+                        }));
+                      }}
+                    >
+                      <option value="">Choose...</option>
+                      {(metadata?.prPhases ?? []).map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.displayText}
+                        </option>
+                      ))}
+                    </select>
+                    {missPhase && <span className="field-inline-warn">Select phase</span>}
+                  </td>
+                  <td>
+                    <select
+                      className={`select${missPaid ? ' field-issue-warn' : ''}`}
+                      value={row.paid}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onChange((prev) => ({
+                          ...prev,
+                          prLinks: prev.prLinks.map((x, i) => (i === idx ? { ...x, paid: val } : x)),
+                        }));
+                      }}
+                    >
+                      <option value="">Choose...</option>
+                      {(metadata?.prPaidOptions ?? []).map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.displayText}
+                        </option>
+                      ))}
+                    </select>
+                    {missPaid && <span className="field-inline-warn">Select YES/NO</span>}
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="btn btn-icon btn-danger"
+                      onClick={() =>
+                        onChange((prev) => ({
+                          ...prev,
+                          prLinks: prev.prLinks.length > 1 ? prev.prLinks.filter((_, i) => i !== idx) : prev.prLinks,
+                        }))
+                      }
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </td>
+                </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  if (section === 'sec06') {
+    const savedBeneficiaries = directory.partners.filter((p) => p.kind === 'beneficiary');
+    const savedPartners = directory.partners.filter((p) => p.kind === 'partner');
+
+    const quickAddStakeholder = (field: 'beneficiaries' | 'partners', name: string) => {
+      onChange((prev) => {
+        const list = prev[field];
+        if (list.some((x) => x.toLowerCase() === name.toLowerCase())) return prev;
+        const emptyIdx = list.findIndex((x) => !x.trim());
+        if (emptyIdx >= 0) {
+          return { ...prev, [field]: list.map((x, i) => (i === emptyIdx ? name : x)) };
+        }
+        return { ...prev, [field]: [...list, name] };
+      });
+    };
+
+    return (
+      <div className="field-grid stakeholders-grid">
+        <datalist id="dir-beneficiaries-list">
+          {savedBeneficiaries.map((b) => (
+            <option key={b.id} value={b.name} />
+          ))}
+        </datalist>
+        <datalist id="dir-partners-list">
+          {savedPartners.map((p) => (
+            <option key={p.id} value={p.name} />
+          ))}
+        </datalist>
+
+        <div className={subCardClass('sec06-beneficiaries')} data-subsection="sec06-beneficiaries">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">Beneficiaries</h2>
+              <p className="card-subtitle">Stakeholders who benefit from the project.</p>
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-sm" onClick={onOpenDirectory}>
+                <Users size={13} /> Directory
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => onChange((prev) => ({ ...prev, beneficiaries: [...prev.beneficiaries, ''] }))}
+              >
+                <Plus size={14} /> Add
+              </button>
+            </div>
+          </div>
+          {savedBeneficiaries.length > 0 && (
+            <div className="dir-chips" style={{ marginBottom: 10 }}>
+              {savedBeneficiaries.slice(0, 8).map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  className="dir-chip"
+                  onClick={() => quickAddStakeholder('beneficiaries', b.name)}
+                >
+                  + {b.name}
+                </button>
+              ))}
+            </div>
+          )}
+          {report.beneficiaries.map((b, idx) => (
+            <div key={idx} style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+              <input
+                className="input"
+                list="dir-beneficiaries-list"
+                value={b}
+                placeholder="Beneficiary group or community"
+                onChange={(e) => {
+                  const val = e.target.value;
+                  onChange((prev) => ({
+                    ...prev,
+                    beneficiaries: prev.beneficiaries.map((x, i) => (i === idx ? val : x)),
+                  }));
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-icon btn-danger"
+                onClick={() =>
+                  onChange((prev) => ({
+                    ...prev,
+                    beneficiaries:
+                      prev.beneficiaries.length > 1
+                        ? prev.beneficiaries.filter((_, i) => i !== idx)
+                        : prev.beneficiaries,
+                  }))
+                }
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <div className={subCardClass('sec06-partners')} data-subsection="sec06-partners">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">Partners</h2>
+              <p className="card-subtitle">Stakeholders collaborating for project success.</p>
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-sm" onClick={onOpenDirectory}>
+                <Users size={13} /> Directory
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => onChange((prev) => ({ ...prev, partners: [...prev.partners, ''] }))}
+              >
+                <Plus size={14} /> Add
+              </button>
+            </div>
+          </div>
+          {savedPartners.length > 0 && (
+            <div className="dir-chips" style={{ marginBottom: 10 }}>
+              {savedPartners.slice(0, 8).map((pt) => (
+                <button
+                  key={pt.id}
+                  type="button"
+                  className="dir-chip"
+                  onClick={() => quickAddStakeholder('partners', pt.name)}
+                >
+                  + {pt.name}
+                </button>
+              ))}
+            </div>
+          )}
+          {report.partners.map((p, idx) => (
+            <div key={idx} style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+              <input
+                className="input"
+                list="dir-partners-list"
+                value={p}
+                placeholder="Partner club, sponsor, or institution"
+                onChange={(e) => {
+                  const val = e.target.value;
+                  onChange((prev) => ({
+                    ...prev,
+                    partners: prev.partners.map((x, i) => (i === idx ? val : x)),
+                  }));
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-icon btn-danger"
+                onClick={() =>
+                  onChange((prev) => ({
+                    ...prev,
+                    partners:
+                      prev.partners.length > 1 ? prev.partners.filter((_, i) => i !== idx) : prev.partners,
+                  }))
+                }
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (section === 'sec07') {
+    return (
+      <div className="card">
+        <div className="card-header">
+          <h2 className="card-title">Section 07: Outcomes & Scope</h2>
+        </div>
+        <div className={`field${highlightedSubSection === 'sec07-short' ? ' card-highlight-flash' : ''}`} data-subsection="sec07-short">
+          <div className="field-label-row">
+            <label>Project Outcomes: Short term</label>
+            <WordCount text={report.shortTermOutcomes} />
+          </div>
+          <textarea
+            className="textarea"
+            rows={4}
+            value={report.shortTermOutcomes}
+            onChange={(e) => setField('shortTermOutcomes', e.target.value)}
+          />
+        </div>
+        <div className={`field${highlightedSubSection === 'sec07-long' ? ' card-highlight-flash' : ''}`} data-subsection="sec07-long">
+          <div className="field-label-row">
+            <label>Project Outcomes: Long term</label>
+            <WordCount text={report.longTermOutcomes} />
+          </div>
+          <textarea
+            className="textarea"
+            rows={4}
+            value={report.longTermOutcomes}
+            onChange={(e) => setField('longTermOutcomes', e.target.value)}
+          />
+        </div>
+        <div className={`field${highlightedSubSection === 'sec07-scope' ? ' card-highlight-flash' : ''}`} data-subsection="sec07-scope">
+          <div className="field-label-row">
+            <label>Scope for Improvement</label>
+            <WordCount text={report.scopeForImprovement} />
+          </div>
+          <textarea
+            className="textarea"
+            rows={4}
+            value={report.scopeForImprovement}
+            onChange={(e) => setField('scopeForImprovement', e.target.value)}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (section === 'summary') {
+    const autoChairs = report.chairs.filter((c) => c.trim()).join(', ') || '—';
+    const autoParticipants = String(totals.totalParticipants);
+    const autoHours = String(totals.totalVolunteerHours);
+    const autoSdgs = totals.sdgsMetSummary || 'None selected';
+
+    const updateSummary = (patch: Partial<ReportData['annualSummary']>) => {
+      onChange((prev) => ({
+        ...prev,
+        annualSummary: { ...prev.annualSummary, ...patch },
+      }));
+    };
+
+    return (
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h2 className="card-title">Annual Report Summary</h2>
+            <p className="card-subtitle">
+              What needs to be included: project chairs, total participants, total volunteer hours, SDGs met, and a short overall description paragraph (auto-filled below; template checklist is removed on export by default).
+            </p>
+          </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
+            <input
+              type="checkbox"
+              checked={report.annualSummary.keepInstructions}
+              onChange={(e) => updateSummary({ keepInstructions: e.target.checked })}
+            />
+            Keep template "What needs to be included" instructions
+          </label>
+        </div>
+
+        {[
+          {
+            label: 'Project Chairs',
+            override: report.annualSummary.chairsOverride,
+            autoVal: autoChairs,
+            onSet: (v: string | null) => updateSummary({ chairsOverride: v }),
+          },
+          {
+            label: 'Total Participants',
+            override: report.annualSummary.totalParticipantsOverride,
+            autoVal: autoParticipants,
+            onSet: (v: string | null) => updateSummary({ totalParticipantsOverride: v }),
+          },
+          {
+            label: 'Total Volunteer Hours',
+            override: report.annualSummary.totalVolunteerHoursOverride,
+            autoVal: autoHours,
+            onSet: (v: string | null) => updateSummary({ totalVolunteerHoursOverride: v }),
+          },
+          {
+            label: 'Sustainable Development Goals Met',
+            override: report.annualSummary.sdgsMetOverride,
+            autoVal: autoSdgs,
+            onSet: (v: string | null) => updateSummary({ sdgsMetOverride: v }),
+          },
+        ].map((item) => (
+          <div className="field" key={item.label}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+              <label>
+                {item.label}{' '}
+                <span style={{ fontWeight: 400, color: 'var(--text-muted)', fontSize: 11.5 }}>
+                  ({item.override !== null ? 'Overridden' : 'Auto-filled'})
+                </span>
+              </label>
+              {item.override !== null && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => item.onSet(null)}
+                >
+                  <RotateCcw size={12} /> Use Auto
+                </button>
+              )}
+            </div>
+            <input
+              className="input"
+              value={item.override ?? item.autoVal}
+              onChange={(e) => item.onSet(e.target.value)}
+            />
+          </div>
+        ))}
+
+        <div className="field">
+          <label>Overall Description (Short Paragraph)</label>
+          <textarea
+            className="textarea"
+            rows={4}
+            placeholder={
+              report.projectDescription
+                ? `Defaults to first 400 chars of Project Description if left blank...`
+                : 'Enter a concise summary paragraph for the annual report...'
+            }
+            value={report.annualSummary.shortDescription}
+            onChange={(e) => updateSummary({ shortDescription: e.target.value })}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  return null;
+};
