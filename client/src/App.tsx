@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
+  Rocket,
   FilePlus2,
   Copy,
   Trash2,
@@ -84,17 +85,44 @@ import {
   OnboardingWelcomeModal,
   TOUR_STEPS,
 } from './components/onboarding/InteractiveOnboarding';
-import { KeyboardShortcutsModal } from './components/onboarding/KeyboardShortcutsModal';
 import { FormSections, type SectionId } from './components/form/FormSections';
-import { PhotoSection } from './components/photos/PhotoSection';
-import { DesignRibbon } from './components/design/DesignRibbon';
-import { InteractiveDocCanvas } from './components/design/InteractiveDocCanvas';
-import { DesignInspector } from './components/design/DesignInspector';
 import type { DesignSelection } from './components/design/selectionTypes';
 import { PreviewPane } from './components/preview/PreviewPane';
-import { ClubDirectoryModal } from './components/directory/ClubDirectoryModal';
-import { AuditModal } from './components/audit/AuditModal';
 import { PrintSheet } from './components/print/PrintSheet';
+import {
+  ExportRocketOverlay,
+  TopActivityBar,
+  WorkspaceLoader,
+  type RocketLaunchState,
+} from './components/ui/MotionEffects';
+
+const PhotoSection = lazy(() =>
+  import('./components/photos/PhotoSection').then((m) => ({ default: m.PhotoSection }))
+);
+const DesignRibbon = lazy(() =>
+  import('./components/design/DesignRibbon').then((m) => ({ default: m.DesignRibbon }))
+);
+const InteractiveDocCanvas = lazy(() =>
+  import('./components/design/InteractiveDocCanvas').then((m) => ({
+    default: m.InteractiveDocCanvas,
+  }))
+);
+const DesignInspector = lazy(() =>
+  import('./components/design/DesignInspector').then((m) => ({ default: m.DesignInspector }))
+);
+const ClubDirectoryModal = lazy(() =>
+  import('./components/directory/ClubDirectoryModal').then((m) => ({
+    default: m.ClubDirectoryModal,
+  }))
+);
+const AuditModal = lazy(() =>
+  import('./components/audit/AuditModal').then((m) => ({ default: m.AuditModal }))
+);
+const KeyboardShortcutsModal = lazy(() =>
+  import('./components/onboarding/KeyboardShortcutsModal').then((m) => ({
+    default: m.KeyboardShortcutsModal,
+  }))
+);
 
 interface NavSubItem {
   id: string;
@@ -225,6 +253,7 @@ export const App: React.FC = () => {
   const [draggingSplit, setDraggingSplit] = useState(false);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [exporting, setExporting] = useState(false);
+  const [rocketState, setRocketState] = useState<RocketLaunchState | null>(null);
   const [showReportsModal, setShowReportsModal] = useState(false);
   const [showDirectoryModal, setShowDirectoryModal] = useState(false);
   const [showWelcomeModal, setShowWelcomeModal] = useState(false);
@@ -238,10 +267,18 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<string | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
+  const rocketTimerRef = useRef<number | null>(null);
   const autosaveTimerRef = useRef<number | null>(null);
   const jsonImportRef = useRef<HTMLInputElement>(null);
   const sessionRef = useRef<SessionInfo | null>(session);
   sessionRef.current = session;
+
+  useEffect(() => {
+    return () => {
+      if (rocketTimerRef.current) window.clearTimeout(rocketTimerRef.current);
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const isCloudMode = session?.mode === 'cloud' && session.authenticated;
 
@@ -518,12 +555,14 @@ export const App: React.FC = () => {
     notify('Reset to original template design.');
   }, [handleUpdateDesign, notify]);
 
+  const deferredReport = useDeferredValue(activeReport);
+
   const audit = useMemo(
     () =>
-      activeReport
-        ? runPreSubmissionAudit(activeReport)
+      deferredReport
+        ? runPreSubmissionAudit(deferredReport)
         : { issues: [], mandatoryMissing: 0, qualityWarnings: 0, tipsCount: 0, completionPct: 0 },
-    [activeReport]
+    [deferredReport]
   );
 
   const handleSaveDirectory = useCallback(
@@ -563,23 +602,36 @@ export const App: React.FC = () => {
 
   const performDocxExport = useCallback(async () => {
     if (!activeReport) return;
+    const safeName =
+      (activeReport.projectName || activeReport.title || 'Project_Report')
+        .replace(/[^a-zA-Z0-9_\- ]+/g, '')
+        .trim()
+        .replace(/\s+/g, '_') || 'Project_Report';
+    const fileName = `${safeName}.docx`;
+
+    if (rocketTimerRef.current) window.clearTimeout(rocketTimerRef.current);
     setExporting(true);
     setAuditModalState({ open: false, fromExport: false });
+    setRocketState({ phase: 'launching', fileName });
+
     try {
-      const blob = await exportDocxFile(activeReport);
+      const [blob] = await Promise.all([
+        exportDocxFile(activeReport),
+        new Promise((r) => window.setTimeout(r, 440)),
+      ]);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      const safeName =
-        (activeReport.projectName || activeReport.title || 'Project_Report')
-          .replace(/[^a-zA-Z0-9_\- ]+/g, '')
-          .trim()
-          .replace(/\s+/g, '_') || 'Project_Report';
       a.href = url;
-      a.download = `${safeName}.docx`;
+      a.download = fileName;
       a.click();
       URL.revokeObjectURL(url);
-      notify(`Exported ${safeName}.docx`);
+
+      setRocketState({ phase: 'landed', fileName });
+      rocketTimerRef.current = window.setTimeout(() => {
+        setRocketState(null);
+      }, 1450);
     } catch (err) {
+      setRocketState(null);
       notify(`Export failed: ${(err as Error).message}`);
     } finally {
       setExporting(false);
@@ -1230,9 +1282,8 @@ export const App: React.FC = () => {
   if (session === null) {
     return (
       <div className="login-shell">
-        <div style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
-          Connecting to workspace...
-        </div>
+        <TopActivityBar active />
+        <WorkspaceLoader label="Connecting to workspace..." />
       </div>
     );
   }
@@ -1254,18 +1305,21 @@ export const App: React.FC = () => {
   if (!activeReport) {
     return (
       <div className="login-shell">
-        <div style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
-          Loading club workspace...
-        </div>
+        <TopActivityBar active />
+        <WorkspaceLoader label="Loading club workspace..." />
       </div>
     );
   }
 
   const activeSecIdx = SECTIONS.findIndex((s) => s.id === activeSection);
   const isZenActive = appMode === 'data' && focusMode;
+  const isFullyReady =
+    audit.mandatoryMissing === 0 && audit.qualityWarnings === 0 && audit.completionPct === 100;
+  const renderReport = deferredReport ?? activeReport;
 
   return (
     <>
+    <TopActivityBar active={refreshingCloud || exporting || saveState === 'saving'} />
     <div className="app-shell">
       {/* TOP BAR */}
       <header className="topbar">
@@ -1296,11 +1350,23 @@ export const App: React.FC = () => {
               {activeReport.projectName || activeReport.title || 'Untitled Report'}
             </span>
           </button>
-          <span className="pill-status" title={isCloudMode ? 'Autosynced to Shared Club Workspace (Neon)' : 'Autosaved locally in browser'}>
+          <span
+            key={saveState}
+            className={`pill-status${saveState === 'saved' ? ' just-saved' : ''}`}
+            title={isCloudMode ? 'Autosynced to Shared Club Workspace (Neon)' : 'Autosaved locally in browser'}
+          >
             {isCloudMode ? (
-              <Cloud size={13} style={{ color: saveState === 'saved' ? 'var(--success)' : saveState === 'error' ? 'var(--danger)' : 'var(--warning)' }} />
+              <Cloud
+                size={13}
+                className={saveState === 'saving' ? 'anim-pulse-soft' : ''}
+                style={{ color: saveState === 'saved' ? 'var(--success)' : saveState === 'error' ? 'var(--danger)' : 'var(--warning)' }}
+              />
             ) : (
-              <CheckCircle2 size={13} style={{ color: saveState === 'saved' ? 'var(--success)' : 'var(--warning)' }} />
+              <CheckCircle2
+                size={13}
+                className={saveState === 'saving' ? 'anim-pulse-soft' : ''}
+                style={{ color: saveState === 'saved' ? 'var(--success)' : 'var(--warning)' }}
+              />
             )}
             {saveState === 'saved'
               ? isCloudMode
@@ -1314,7 +1380,7 @@ export const App: React.FC = () => {
           {/* Live Completion Progress Pill -> opens Smart Pre-Submission Audit */}
           <button
             type="button"
-            className="readiness-pill"
+            className={`readiness-pill${isFullyReady ? ' is-ready' : ''}`}
             data-tour="btn-readiness"
             onClick={() => setAuditModalState({ open: true, fromExport: false })}
             title="Open Smart Pre-Submission Audit"
@@ -1478,7 +1544,7 @@ export const App: React.FC = () => {
                       void loadWorkspaceData('cloud', true);
                     }}
                   >
-                    <RefreshCw size={13} /> Sync Latest from Cloud
+                    <RefreshCw size={13} className={refreshingCloud ? 'anim-spin' : ''} /> Sync Latest from Cloud
                   </button>
                   <button
                     type="button"
@@ -1506,8 +1572,8 @@ export const App: React.FC = () => {
             disabled={exporting}
             title="Export DOCX (Cmd/Ctrl + E)"
           >
-            <Download size={15} />
-            {exporting ? 'Generating...' : 'Export DOCX'}
+            {exporting ? <Rocket size={15} /> : <Download size={15} />}
+            {exporting ? 'Launching...' : 'Export DOCX'}
             {audit.mandatoryMissing + audit.qualityWarnings > 0 && (
               <span
                 style={{
@@ -1635,8 +1701,15 @@ export const App: React.FC = () => {
         )}
 
         {appMode === 'design' ? (
-          /* WORD-LIKE INTERACTIVE DESIGN MODE STUDIO */
-          <div className="design-studio-shell">
+          /* WORD-LIKE INTERACTIVE DESIGN MODE STUDIO (lazy-loaded) */
+          <Suspense
+            fallback={
+              <div className="design-studio-shell" style={{ alignItems: 'center', justifyContent: 'center' }}>
+                <WorkspaceLoader label="Opening Design Studio..." compact />
+              </div>
+            }
+          >
+          <div className="design-studio-shell section-enter">
             <DesignRibbon
               design={activeReport.design}
               activePage={designActivePage}
@@ -1728,6 +1801,7 @@ export const App: React.FC = () => {
               )}
             </div>
           </div>
+          </Suspense>
         ) : (
           <>
             {/* CENTER DATA ENTRY FORM */}
@@ -1772,13 +1846,15 @@ export const App: React.FC = () => {
                 </div>
               )}
               <div ref={editorScrollRef} className={`editor-scroll ${isZenActive ? 'focus-mode-scroll' : ''}`}>
-                <div className={isZenActive ? 'focus-mode-editor' : ''}>
+                <div key={activeSection} className={`${isZenActive ? 'focus-mode-editor ' : ''}section-enter`}>
                   {activeSection === 'sec08' ? (
-                    <PhotoSection
-                      report={activeReport}
-                      onChange={updateActiveReport}
-                      onNotify={notify}
-                    />
+                    <Suspense fallback={<WorkspaceLoader label="Loading photo studio..." compact />}>
+                      <PhotoSection
+                        report={activeReport}
+                        onChange={updateActiveReport}
+                        onNotify={notify}
+                      />
+                    </Suspense>
                   ) : (
                     <FormSections
                       section={activeSection}
@@ -1837,9 +1913,9 @@ export const App: React.FC = () => {
                   title="Drag to resize preview"
                 />
 
-                {/* RIGHT PREVIEW PANE */}
+                {/* RIGHT PREVIEW PANE (receives deferredReport so typing stays 0ms-lag) */}
                 <PreviewPane
-                  report={activeReport}
+                  report={renderReport}
                   metadata={metadata}
                   activeSection={activeSection}
                   widthPx={previewWidth}
@@ -1864,7 +1940,7 @@ export const App: React.FC = () => {
                     disabled={refreshingCloud}
                     onClick={() => void loadWorkspaceData('cloud', true)}
                   >
-                    <RefreshCw size={13} /> Refresh
+                    <RefreshCw size={13} className={refreshingCloud ? 'anim-spin' : ''} /> Refresh
                   </button>
                 )}
                 <button type="button" className="btn btn-sm" onClick={() => jsonImportRef.current?.click()}>
@@ -1951,28 +2027,32 @@ export const App: React.FC = () => {
 
       {/* SMART PRE-SUBMISSION AUDIT MODAL */}
       {auditModalState.open && (
-        <AuditModal
-          audit={audit}
-          exportTriggered={auditModalState.fromExport}
-          onJumpToSection={(secId, subId) => {
-            setAppMode('data');
-            navigateToSubSection(secId, subId);
-          }}
-          onAutoFix={handleAutoFix}
-          onExportAnyway={() => void performDocxExport()}
-          onClose={() => setAuditModalState({ open: false, fromExport: false })}
-        />
+        <Suspense fallback={null}>
+          <AuditModal
+            audit={audit}
+            exportTriggered={auditModalState.fromExport}
+            onJumpToSection={(secId, subId) => {
+              setAppMode('data');
+              navigateToSubSection(secId, subId);
+            }}
+            onAutoFix={handleAutoFix}
+            onExportAnyway={() => void performDocxExport()}
+            onClose={() => setAuditModalState({ open: false, fromExport: false })}
+          />
+        </Suspense>
       )}
 
       {/* CLUB DIRECTORY MODAL */}
       {showDirectoryModal && (
-        <ClubDirectoryModal
-          directory={directory}
-          currentReport={activeReport}
-          onSaveDirectory={(next) => void handleSaveDirectory(next)}
-          onClose={() => setShowDirectoryModal(false)}
-          onNotify={notify}
-        />
+        <Suspense fallback={null}>
+          <ClubDirectoryModal
+            directory={directory}
+            currentReport={activeReport}
+            onSaveDirectory={(next) => void handleSaveDirectory(next)}
+            onClose={() => setShowDirectoryModal(false)}
+            onNotify={notify}
+          />
+        </Suspense>
       )}
 
       {/* ON-DEMAND ACCURATE DOCX VERIFY MODAL FROM DESIGN MODE */}
@@ -2034,12 +2114,15 @@ export const App: React.FC = () => {
       )}
 
       {showShortcutsModal && (
-        <KeyboardShortcutsModal onClose={() => setShowShortcutsModal(false)} />
+        <Suspense fallback={null}>
+          <KeyboardShortcutsModal onClose={() => setShowShortcutsModal(false)} />
+        </Suspense>
       )}
 
+      <ExportRocketOverlay state={rocketState} />
       {toast && <div className="toast">{toast}</div>}
     </div>
-    <PrintSheet report={activeReport} metadata={metadata} />
+    <PrintSheet report={renderReport} metadata={metadata} />
     </>
   );
 };

@@ -1,7 +1,4 @@
 import type { ReportData, TemplateMetadata } from '../../../shared/types';
-import { parseTemplateMetadataFromBytes } from '../../../shared/docx/templateParserCore';
-import { generateFilledDocxFromBytes } from '../../../shared/docx/docxFillerCore';
-import { validateDocxBuffer } from '../../../shared/docx/docxValidator';
 import { isBlobUploadEnabled, uploadBlobToCloud } from './cloud';
 
 export interface PreviewRenderResponse {
@@ -67,7 +64,10 @@ export async function fetchTemplateMetadata(): Promise<TemplateMetadata> {
     }
   }
 
-  const templateBytes = await loadStaticTemplateBytes();
+  const [templateBytes, { parseTemplateMetadataFromBytes }] = await Promise.all([
+    loadStaticTemplateBytes(),
+    import('../../../shared/docx/templateParserCore'),
+  ]);
   return parseTemplateMetadataFromBytes(templateBytes, {
     libreOfficeAvailable: false,
     pdftoppmAvailable: false,
@@ -136,10 +136,13 @@ async function resolveReportMediaToDataUrls(report: ReportData): Promise<ReportD
 }
 
 async function generateDocxInBrowser(report: ReportData): Promise<Uint8Array> {
-  const [templateBytes, hydratedReport] = await Promise.all([
-    loadStaticTemplateBytes(),
-    resolveReportMediaToDataUrls(report),
-  ]);
+  const [templateBytes, hydratedReport, { generateFilledDocxFromBytes }, { validateDocxBuffer }] =
+    await Promise.all([
+      loadStaticTemplateBytes(),
+      resolveReportMediaToDataUrls(report),
+      import('../../../shared/docx/docxFillerCore'),
+      import('../../../shared/docx/docxValidator'),
+    ]);
   const outBytes = await generateFilledDocxFromBytes(templateBytes, hydratedReport);
   const validation = await validateDocxBuffer(outBytes);
   if (!validation.valid) {

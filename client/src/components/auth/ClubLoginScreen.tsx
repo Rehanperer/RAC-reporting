@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ShieldCheck, Lock, User, Eye, EyeOff, AlertTriangle, ArrowRight } from 'lucide-react';
+import { ShieldCheck, Lock, User, Eye, EyeOff, AlertTriangle, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { loginToClubWorkspace, type SessionInfo } from '../../api/cloud';
 
 interface ClubLoginScreenProps {
@@ -18,6 +18,8 @@ export const ClubLoginScreen: React.FC<ClubLoginScreenProps> = ({ onAuthenticate
   const [honeypot, setHoneypot] = useState('');
   const [showPasscode, setShowPasscode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [unlocked, setUnlocked] = useState(false);
+  const [shakeKey, setShakeKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [lockoutSeconds, setLockoutSeconds] = useState(0);
 
@@ -56,6 +58,7 @@ export const ClubLoginScreen: React.FC<ClubLoginScreenProps> = ({ onAuthenticate
       if (!result.ok) {
         setError(result.error);
         setPasscode('');
+        setShakeKey((k) => k + 1);
         if (result.retryAfterSeconds && result.retryAfterSeconds > 0) {
           setLockoutSeconds(result.retryAfterSeconds);
         }
@@ -66,9 +69,13 @@ export const ClubLoginScreen: React.FC<ClubLoginScreenProps> = ({ onAuthenticate
       } catch {
         // ignore storage restrictions
       }
-      onAuthenticated(result.session);
+      setUnlocked(true);
+      window.setTimeout(() => {
+        onAuthenticated(result.session);
+      }, 420);
     } catch {
       setError('Network error while connecting to workspace. Please try again.');
+      setShakeKey((k) => k + 1);
     } finally {
       setSubmitting(false);
     }
@@ -76,10 +83,13 @@ export const ClubLoginScreen: React.FC<ClubLoginScreenProps> = ({ onAuthenticate
 
   return (
     <div className="login-shell">
-      <div className="login-card">
+      <div
+        key={shakeKey > 0 ? `shake-${shakeKey}` : 'card'}
+        className={`login-card${shakeKey > 0 ? ' anim-shake' : ''}${unlocked ? ' login-unlocked' : ''}`}
+      >
         <div className="login-brand">
-          <div className="login-shield">
-            <ShieldCheck size={22} />
+          <div className={`login-shield${unlocked ? ' unlocked' : ''}`}>
+            {unlocked ? <CheckCircle2 size={24} /> : <ShieldCheck size={22} />}
           </div>
           <div>
             <h1 className="login-title">Rotaract Report Studio</h1>
@@ -180,14 +190,16 @@ export const ClubLoginScreen: React.FC<ClubLoginScreenProps> = ({ onAuthenticate
           <button
             type="submit"
             className="btn btn-primary login-submit-btn"
-            disabled={submitting || lockoutSeconds > 0}
+            disabled={submitting || unlocked || lockoutSeconds > 0}
           >
-            {submitting
-              ? 'Verifying securely...'
-              : lockoutSeconds > 0
-                ? `Locked (${formatCountdown(lockoutSeconds)})`
-                : 'Enter Club Workspace'}
-            {!submitting && lockoutSeconds === 0 && <ArrowRight size={15} />}
+            {unlocked
+              ? 'Unlocked! Entering Workspace...'
+              : submitting
+                ? 'Verifying securely...'
+                : lockoutSeconds > 0
+                  ? `Locked (${formatCountdown(lockoutSeconds)})`
+                  : 'Enter Club Workspace'}
+            {!submitting && !unlocked && lockoutSeconds === 0 && <ArrowRight size={15} />}
           </button>
         </form>
 

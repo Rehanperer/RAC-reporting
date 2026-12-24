@@ -8,7 +8,7 @@ export default defineConfig({
       output: {
         manualChunks: {
           'react-vendor': ['react', 'react-dom', 'lucide-react'],
-          'docx-vendor': ['jszip', '@xmldom/xmldom', 'docx-preview'],
+          'xml-vendor': ['jszip', '@xmldom/xmldom'],
         },
       },
     },

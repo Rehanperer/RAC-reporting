@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ZoomIn, ZoomOut, RefreshCw, Info, ChevronLeft, ChevronRight } from 'lucide-react';
-import { renderAsync } from 'docx-preview';
 import {
   computeReportTotals,
   type ReportData,
@@ -19,7 +18,7 @@ interface PreviewPaneProps {
 
 type PreviewMode = 'live' | 'accurate';
 
-export const PreviewPane: React.FC<PreviewPaneProps> = ({
+const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
   report,
   metadata,
   activeSection,
@@ -128,16 +127,28 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
       arrayBuf = bytes.buffer;
     }
 
-    renderAsync(arrayBuf, host, undefined, {
-      className: 'docx',
-      inWrapper: true,
-      ignoreWidth: false,
-      ignoreHeight: false,
-      breakPages: true,
-      useBase64URL: true,
-    }).catch((err) => {
-      setAccurateError(`In-browser DOCX preview failed: ${String(err)}`);
-    });
+    let cancelled = false;
+    import('docx-preview')
+      .then(({ renderAsync }) => {
+        if (cancelled || !docxHostRef.current) return;
+        return renderAsync(arrayBuf, docxHostRef.current, undefined, {
+          className: 'docx',
+          inWrapper: true,
+          ignoreWidth: false,
+          ignoreHeight: false,
+          breakPages: true,
+          useBase64URL: true,
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setAccurateError(`In-browser DOCX preview failed: ${String(err)}`);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [accurateData, mode]);
 
   const totalLivePages = 10;
@@ -294,7 +305,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
               onClick={() => void triggerAccurateRender()}
               disabled={loadingAccurate}
             >
-              <RefreshCw size={14} />
+              <RefreshCw size={14} className={loadingAccurate ? 'anim-spin' : ''} />
             </button>
           )}
           <button
@@ -807,3 +818,5 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
     </aside>
   );
 };
+
+export const PreviewPane = React.memo(PreviewPaneInner);

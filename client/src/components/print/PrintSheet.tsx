@@ -24,7 +24,7 @@ const PHOTO_GROUP_LABELS: Record<PhotoGroup, string> = {
  * Dedicated hidden-on-screen / visible-on-print US Letter document sheet for One-Click Print / Save as PDF.
  * Works 100% client-side (local & Vercel) honoring Design Mode styling, page breaks, clean export, and ALL photos.
  */
-export const PrintSheet: React.FC<PrintSheetProps> = ({ report, metadata }) => {
+const PrintSheetInner: React.FC<PrintSheetProps> = ({ report, metadata }) => {
   const design = report.design;
   const totals = computeReportTotals(report);
   const stripHints = design.removeTemplateInstructions !== false;
@@ -797,3 +797,5 @@ export const PrintSheet: React.FC<PrintSheetProps> = ({ report, metadata }) => {
     </div>
   );
 };
+
+export const PrintSheet = React.memo(PrintSheetInner);
