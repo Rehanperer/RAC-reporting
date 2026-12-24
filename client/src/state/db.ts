@@ -1,15 +1,19 @@
 import {
   createDefaultClubDirectory,
+  type ActivityLogEntry,
   type ClubDirectory,
   type ReportData,
+  type ReportSnapshotRecord,
   type SavedTemplatePreset,
 } from '../../../shared/types';
 
 const DB_NAME = 'rotaract_project_reports_v1';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_REPORTS = 'reports';
 const STORE_TEMPLATES = 'templates';
 const STORE_META = 'meta';
+const STORE_SNAPSHOTS = 'snapshots';
+const STORE_ACTIVITY = 'activity';
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -24,6 +28,12 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_META)) {
         db.createObjectStore(STORE_META, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(STORE_SNAPSHOTS)) {
+        db.createObjectStore(STORE_SNAPSHOTS, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORE_ACTIVITY)) {
+        db.createObjectStore(STORE_ACTIVITY, { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -110,4 +120,53 @@ export async function loadClubDirectory(): Promise<ClubDirectory> {
 
 export async function saveClubDirectory(directory: ClubDirectory): Promise<void> {
   await setMeta<ClubDirectory>('clubDirectory', directory);
+}
+
+// Local Version History (Snapshots) & Activity Log persistence for offline/local parity
+export async function listLocalSnapshots(reportId: string): Promise<ReportSnapshotRecord[]> {
+  const all = await runTx<ReportSnapshotRecord[]>(STORE_SNAPSHOTS, 'readonly', (s) => s.getAll());
+  return all
+    .filter((snap) => snap.reportId === reportId)
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+}
+
+export async function getLocalSnapshot(snapshotId: string): Promise<ReportSnapshotRecord | null> {
+  const rec = await runTx<ReportSnapshotRecord | undefined>(STORE_SNAPSHOTS, 'readonly', (s) =>
+    s.get(snapshotId)
+  );
+  return rec ?? null;
+}
+
+export async function saveLocalSnapshot(snap: ReportSnapshotRecord): Promise<void> {
+  await runTx(STORE_SNAPSHOTS, 'readwrite', (s) => s.put(snap));
+  // Keep latest 25 per report cleanly
+  const all = await listLocalSnapshots(snap.reportId);
+  if (all.length > 25) {
+    for (const stale of all.slice(25)) {
+      await runTx(STORE_SNAPSHOTS, 'readwrite', (s) => s.delete(stale.id));
+    }
+  }
+}
+
+export async function deleteLocalSnapshot(snapshotId: string): Promise<void> {
+  await runTx(STORE_SNAPSHOTS, 'readwrite', (s) => s.delete(snapshotId));
+}
+
+export async function listLocalActivity(reportId?: string, limit = 60): Promise<ActivityLogEntry[]> {
+  const all = await runTx<ActivityLogEntry[]>(STORE_ACTIVITY, 'readonly', (s) => s.getAll());
+  const filtered = reportId ? all.filter((a) => a.reportId === reportId) : all;
+  return filtered
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+    .slice(0, limit);
+}
+
+export async function appendLocalActivity(entry: ActivityLogEntry): Promise<void> {
+  await runTx(STORE_ACTIVITY, 'readwrite', (s) => s.put(entry));
+  const all = await runTx<ActivityLogEntry[]>(STORE_ACTIVITY, 'readonly', (s) => s.getAll());
+  if (all.length > 250) {
+    const sorted = all.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    for (const stale of sorted.slice(250)) {
+      await runTx(STORE_ACTIVITY, 'readwrite', (s) => s.delete(stale.id));
+    }
+  }
 }

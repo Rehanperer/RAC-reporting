@@ -14,17 +14,25 @@ import {
   ArrowDown,
 } from 'lucide-react';
 import type {
+  LockableSectionKey,
   PhotoGroup,
   PhotoItem,
   PhotoLayoutMode,
   PhotoPreset,
   ReportData,
+  SectionLockEntry,
 } from '../../../../shared/types';
 import { processImageUpload } from '../../api/client';
 import { persistDataUrlToBlobIfCloud } from '../../api/cloud';
+import { LockControlsBar } from '../collab/LockControlsBar';
 
 interface PhotoSectionProps {
   report: ReportData;
+  isLocked?: boolean;
+  lockInfo?: { entry: SectionLockEntry; scope: 'report' | 'section' } | null;
+  onLockSection?: (section: LockableSectionKey, role?: string, note?: string) => void;
+  onUnlockSection?: (section: LockableSectionKey) => void;
+  onToggleReportLock?: (lock: boolean, role?: string, note?: string) => void;
   onChange: (updater: (prev: ReportData) => ReportData) => void;
   onNotify: (msg: string) => void;
 }
@@ -94,7 +102,16 @@ async function cropDataUrl(
   });
 }
 
-export const PhotoSection: React.FC<PhotoSectionProps> = ({ report, onChange, onNotify }) => {
+export const PhotoSection: React.FC<PhotoSectionProps> = ({
+  report,
+  isLocked = false,
+  lockInfo = null,
+  onLockSection,
+  onUnlockSection,
+  onToggleReportLock,
+  onChange,
+  onNotify,
+}) => {
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
@@ -107,6 +124,10 @@ export const PhotoSection: React.FC<PhotoSectionProps> = ({ report, onChange, on
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleFiles = async (files: FileList | File[]) => {
+    if (isLocked) {
+      onNotify('Section 08 Photographs is locked. Unlock it to add or edit photos.');
+      return;
+    }
     const arr = Array.from(files);
     if (arr.length === 0) return;
     setUploading(true);
@@ -230,6 +251,7 @@ export const PhotoSection: React.FC<PhotoSectionProps> = ({ report, onChange, on
     photo: PhotoItem,
     mode: 'move' | 'resize'
   ) => {
+    if (isLocked) return;
     e.preventDefault();
     e.stopPropagation();
     setSelectedId(photo.id);
@@ -291,6 +313,16 @@ export const PhotoSection: React.FC<PhotoSectionProps> = ({ report, onChange, on
 
   return (
     <>
+      {onLockSection && onUnlockSection && (
+        <LockControlsBar
+          section="sec08"
+          lockInfo={lockInfo}
+          onLockSection={onLockSection}
+          onUnlockSection={onUnlockSection}
+          onToggleReportLock={onToggleReportLock}
+        />
+      )}
+      <fieldset disabled={isLocked} className="lock-fieldset">
       <div className="card">
         <div className="card-header">
           <div>
@@ -663,6 +695,7 @@ export const PhotoSection: React.FC<PhotoSectionProps> = ({ report, onChange, on
       </div>
 
       {/* Crop Dialog */}
+      </fieldset>
       {cropTarget && (
         <div className="modal-backdrop" onClick={() => setCropTarget(null)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>

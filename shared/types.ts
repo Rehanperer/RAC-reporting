@@ -307,6 +307,87 @@ export interface ReportData {
 
   // Design Mode overrides
   design: DesignConfig;
+
+  // Section & Approval Locks (Secretary / Treasurer governance)
+  locks?: ReportLocks;
+}
+
+export type LockableSectionKey =
+  | 'cover'
+  | 'sec01'
+  | 'sec02'
+  | 'sec03'
+  | 'sec04'
+  | 'sec05'
+  | 'sec06'
+  | 'sec07'
+  | 'sec08'
+  | 'summary'
+  | 'design';
+
+export interface SectionLockEntry {
+  lockedBy: string;
+  lockedAt: string;
+  role?: string;
+  note?: string;
+}
+
+export interface ReportLocks {
+  reportLocked?: SectionLockEntry | null;
+  sections?: Partial<Record<LockableSectionKey, SectionLockEntry>>;
+}
+
+export type ReportSnapshotTrigger =
+  | 'manual'
+  | 'before_ai'
+  | 'before_export'
+  | 'before_bulk_import'
+  | 'before_restore'
+  | 'auto';
+
+export interface ReportSnapshotMeta {
+  id: string;
+  reportId: string;
+  version: number;
+  label: string;
+  triggerType: ReportSnapshotTrigger;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface ReportSnapshotRecord extends ReportSnapshotMeta {
+  data: ReportData;
+}
+
+export interface ActivityLogEntry {
+  id: string;
+  reportId: string | null;
+  reportTitle: string;
+  actorName: string;
+  action:
+    | 'report_created'
+    | 'report_saved'
+    | 'report_imported'
+    | 'report_exported'
+    | 'report_deleted'
+    | 'snapshot_created'
+    | 'snapshot_restored'
+    | 'section_locked'
+    | 'section_unlocked'
+    | 'report_locked'
+    | 'report_unlocked'
+    | 'bulk_imported'
+    | 'ai_updated';
+  summary: string;
+  createdAt: string;
+}
+
+export interface CollaboratorPresence {
+  sessionId: string;
+  memberName: string;
+  activeSection: string;
+  updatedAt: string;
+  isSelf?: boolean;
 }
 
 export interface SavedTemplatePreset {

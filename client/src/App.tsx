@@ -41,15 +41,22 @@ import {
   Eye,
   ExternalLink,
   X,
+  Lock,
+  History,
+  Activity,
+  Search,
 } from 'lucide-react';
 import {
   createDefaultClubDirectory,
   createDefaultDesignConfig,
   createEmptyReport,
   type ClubDirectory,
+  type CollaboratorPresence,
   type DesignConfig,
   type DesignPageKey,
+  type LockableSectionKey,
   type ReportData,
+  type ReportSnapshotRecord,
   type SavedTemplatePreset,
   type TemplateMetadata,
 } from '../../shared/types';
@@ -58,6 +65,17 @@ import {
   mergeReportsIntoDirectory,
   runPreSubmissionAudit,
 } from '../../shared/audit';
+import {
+  LOCKABLE_SECTION_LABELS,
+  enforceReportLocks,
+  getActiveSectionLock,
+  isFullReportLocked,
+} from '../../shared/collab';
+import {
+  BULK_TABLE_META,
+  type BulkImportPreviewResult,
+  type BulkTableTarget,
+} from '../../shared/bulkImport';
 import { createSamplePracticeReport } from '../../shared/sampleReport';
 import {
   deleteReport,
@@ -104,6 +122,17 @@ import {
   type SaveReportConflictError,
   type SessionInfo,
 } from './api/cloud';
+import {
+  createReportSnapshot,
+  recordWorkspaceActivity,
+  sendPresenceHeartbeat,
+  sendPresenceLeave,
+} from './api/collab';
+import {
+  SectionPresenceBanner,
+  TopbarPresenceAvatars,
+} from './components/collab/PresencePill';
+import { LockControlsBar } from './components/collab/LockControlsBar';
 import { ClubLoginScreen } from './components/auth/ClubLoginScreen';
 import {
   HelpGuideModal,
@@ -172,6 +201,21 @@ const ImportDocxModal = lazy(() =>
 const AiAssistantDrawer = lazy(() =>
   import('./components/ai/AiAssistantDrawer').then((m) => ({
     default: m.AiAssistantDrawer,
+  }))
+);
+const CommandPaletteModal = lazy(() =>
+  import('./components/command/CommandPaletteModal').then((m) => ({
+    default: m.CommandPaletteModal,
+  }))
+);
+const BulkTableImportModal = lazy(() =>
+  import('./components/import/BulkTableImportModal').then((m) => ({
+    default: m.BulkTableImportModal,
+  }))
+);
+const HistoryAndActivityModal = lazy(() =>
+  import('./components/collab/HistoryAndActivityModal').then((m) => ({
+    default: m.HistoryAndActivityModal,
   }))
 );
 
@@ -313,7 +357,23 @@ export const App: React.FC = () => {
   const [showAiDrawer, setShowAiDrawer] = useState(false);
   const [queuedAiPrompt, setQueuedAiPrompt] = useState<string | null>(null);
   const [showMobileScratchpad, setShowMobileScratchpad] = useState(false);
+  const [showCommandPalette, setShowCommandPalette] = useState(false);
+  const [bulkImportModal, setBulkImportModal] = useState<{
+    open: boolean;
+    target: BulkTableTarget;
+    reportId: string | null;
+  }>({ open: false, target: 'committee', reportId: null });
+  const [historyModal, setHistoryModal] = useState<{
+    open: boolean;
+    tab: 'history' | 'activity';
+  }>({ open: false, tab: 'history' });
+  const [collaborators, setCollaborators] = useState<CollaboratorPresence[]>([]);
+  const [remoteUpdate, setRemoteUpdate] = useState<{
+    version: number;
+    updatedBy: string | null;
+  } | null>(null);
   const [tourStep, setTourStep] = useState<number | null>(null);
+  const lockWarnThrottleRef = useRef<number>(0);
   const [auditModalState, setAuditModalState] = useState<{ open: boolean; fromExport: boolean }>({
     open: false,
     fromExport: false,
@@ -346,6 +406,7 @@ export const App: React.FC = () => {
   }, []);
 
   const isCloudMode = session?.mode === 'cloud' && session.authenticated;
+  const actorName = session?.memberName || 'Club Member';
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -424,6 +485,7 @@ export const App: React.FC = () => {
 
           setReports(loadedReports);
           setSyncConflict(null);
+          setRemoteUpdate(null);
           setActiveReport((cur) => {
             const keepId = cur?.id || lastId;
             return loadedReports.find((r) => r.id === keepId) ?? loadedReports[0];
@@ -490,6 +552,7 @@ export const App: React.FC = () => {
           });
           await saveReport(saved);
           setSyncConflict(null);
+          setRemoteUpdate(null);
 
           // Update ONLY sync metadata on activeReport so we never clobber in-progress typing
           setActiveReport((cur) =>
@@ -581,20 +644,36 @@ export const App: React.FC = () => {
     [selectSection]
   );
 
+  const notifyLockedAttempt = useCallback(
+    (sections: LockableSectionKey[]) => {
+      const now = Date.now();
+      if (now - lockWarnThrottleRef.current < 1800) return;
+      lockWarnThrottleRef.current = now;
+      const names = sections.map((s) => LOCKABLE_SECTION_LABELS[s] || s).join(', ');
+      notify(`Read-only: ${names} is locked. Unlock it first to edit.`);
+    },
+    [notify]
+  );
+
   const updateActiveReport = useCallback(
     (updater: (prev: ReportData) => ReportData) => {
       setActiveReport((prev) => {
         if (!prev) return prev;
-        const next = updater(prev);
+        const rawNext = updater(prev);
+        const { safeReport, blockedSections } = enforceReportLocks(prev, rawNext);
+        if (blockedSections.length > 0) {
+          notifyLockedAttempt(blockedSections);
+        }
+        if (safeReport === prev) return prev;
         setSaveState('saving');
         if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
         autosaveTimerRef.current = window.setTimeout(() => {
-          void persistReport(next);
+          void persistReport(safeReport);
         }, 450);
-        return next;
+        return safeReport;
       });
     },
-    [persistReport]
+    [notifyLockedAttempt, persistReport]
   );
 
   const allReportIds = useMemo(() => reports.map((r) => r.id), [reports]);
@@ -614,18 +693,305 @@ export const App: React.FC = () => {
       setReports((prev) =>
         prev.map((rep) => {
           if (rep.id !== reportId) return rep;
-          const updated = updater(rep);
+          const rawNext = updater(rep);
+          const { safeReport, blockedSections } = enforceReportLocks(rep, rawNext);
+          if (blockedSections.length > 0) {
+            notifyLockedAttempt(blockedSections);
+          }
           setSaveState('saving');
           const oldTimer = secondarySaveTimersRef.current[reportId];
           if (oldTimer) window.clearTimeout(oldTimer);
           secondarySaveTimersRef.current[reportId] = window.setTimeout(() => {
-            void persistReport(updated);
+            void persistReport(safeReport);
           }, 500);
-          return updated;
+          return safeReport;
         })
       );
     },
-    [persistReport, updateActiveReport]
+    [notifyLockedAttempt, persistReport, updateActiveReport]
+  );
+
+  // Live Teammate Presence Heartbeat & Proactive Remote-Update Detection (Cloud Mode)
+  const presenceSection = appMode === 'design' ? 'design' : activeSection;
+  const activeReportIdForPresence = activeReport?.id ?? null;
+
+  useEffect(() => {
+    if (!isCloudMode || !activeReportIdForPresence) {
+      setCollaborators([]);
+      setRemoteUpdate(null);
+      return;
+    }
+
+    let cancelled = false;
+    const ping = async () => {
+      if (document.hidden || cancelled) return;
+      const res = await sendPresenceHeartbeat(activeReportIdForPresence, presenceSection);
+      if (cancelled || !res) return;
+      setCollaborators((res.collaborators || []).filter((c) => !c.isSelf));
+      const curVer = activeReportRef.current?.version ?? 0;
+      if (res.latestVersion && curVer > 0 && res.latestVersion > curVer) {
+        setRemoteUpdate({ version: res.latestVersion, updatedBy: res.latestUpdatedBy });
+      } else {
+        setRemoteUpdate(null);
+      }
+    };
+
+    void ping();
+    const timer = window.setInterval(() => void ping(), 15000);
+    const onVisibility = () => {
+      if (!document.hidden) void ping();
+    };
+    const onUnload = () => sendPresenceLeave();
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onUnload);
+    window.addEventListener('beforeunload', onUnload);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onUnload);
+      window.removeEventListener('beforeunload', onUnload);
+    };
+  }, [isCloudMode, activeReportIdForPresence, presenceSection]);
+
+  // Section & Full-Report Locking Handlers (Treasurer / Secretary Controls)
+  const handleLockSection = useCallback(
+    (reportId: string, section: LockableSectionKey, role?: string, note?: string) => {
+      const entry = {
+        lockedBy: actorName,
+        lockedAt: new Date().toISOString(),
+        role,
+        note,
+      };
+      const repTitle =
+        (reports.find((r) => r.id === reportId) ?? activeReportRef.current)?.projectName ||
+        (reports.find((r) => r.id === reportId) ?? activeReportRef.current)?.title ||
+        'Report';
+
+      updateReportById(reportId, (prev) => ({
+        ...prev,
+        locks: {
+          ...prev.locks,
+          sections: { ...(prev.locks?.sections ?? {}), [section]: entry },
+        },
+      }));
+      void recordWorkspaceActivity({
+        reportId,
+        reportTitle: repTitle,
+        actorName,
+        action: 'section_locked',
+        summary: `Locked ${LOCKABLE_SECTION_LABELS[section]}${role ? ` (${role})` : ''}${note ? ` — "${note}"` : ''}`,
+      });
+      notify(`Locked ${LOCKABLE_SECTION_LABELS[section]} (Read-only).`);
+    },
+    [actorName, notify, reports, updateReportById]
+  );
+
+  const handleUnlockSection = useCallback(
+    (reportId: string, section: LockableSectionKey) => {
+      const repTitle =
+        (reports.find((r) => r.id === reportId) ?? activeReportRef.current)?.projectName ||
+        (reports.find((r) => r.id === reportId) ?? activeReportRef.current)?.title ||
+        'Report';
+
+      updateReportById(reportId, (prev) => {
+        const nextSecs = { ...(prev.locks?.sections ?? {}) };
+        delete nextSecs[section];
+        return {
+          ...prev,
+          locks: { ...prev.locks, sections: nextSecs },
+        };
+      });
+      void recordWorkspaceActivity({
+        reportId,
+        reportTitle: repTitle,
+        actorName,
+        action: 'section_unlocked',
+        summary: `Unlocked ${LOCKABLE_SECTION_LABELS[section]} for editing`,
+      });
+      notify(`Unlocked ${LOCKABLE_SECTION_LABELS[section]}.`);
+    },
+    [actorName, notify, reports, updateReportById]
+  );
+
+  const handleToggleReportLock = useCallback(
+    (reportId: string, lock: boolean, role?: string, note?: string) => {
+      const rep = reports.find((r) => r.id === reportId) ?? activeReportRef.current;
+      const repTitle = rep?.projectName || rep?.title || 'Report';
+      updateReportById(reportId, (prev) => ({
+        ...prev,
+        locks: {
+          ...prev.locks,
+          reportLocked: lock
+            ? {
+                lockedBy: actorName,
+                lockedAt: new Date().toISOString(),
+                role: role || 'Secretary',
+                note: note || 'Approved & finalized',
+              }
+            : null,
+        },
+      }));
+      void recordWorkspaceActivity({
+        reportId,
+        reportTitle: repTitle,
+        actorName,
+        action: lock ? 'report_locked' : 'report_unlocked',
+        summary: lock
+          ? `Approved & locked entire report${role ? ` (${role})` : ''}${note ? ` — "${note}"` : ''}`
+          : 'Unlocked report for editing',
+      });
+      notify(lock ? 'Report approved & locked (Read-only).' : 'Report unlocked for editing.');
+    },
+    [actorName, notify, reports, updateReportById]
+  );
+
+  // Version History Manual Checkpoint & Restore
+  const handleSaveManualCheckpoint = useCallback(async () => {
+    const cur = activeReportRef.current;
+    if (!cur) return;
+    const label = `Checkpoint (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`;
+    await createReportSnapshot({
+      report: cur,
+      label,
+      triggerType: 'manual',
+      actorName,
+    });
+    notify(`Saved checkpoint "${label}" to Version History.`);
+  }, [actorName, notify]);
+
+  const handleRestoreSnapshot = useCallback(
+    async (snap: ReportSnapshotRecord) => {
+      const cur = activeReportRef.current;
+      if (!cur) return;
+      if (isFullReportLocked(cur)) {
+        notify('Unlock the approved report before restoring an older snapshot.');
+        return;
+      }
+      // Automatically back up the current live state before restoring!
+      await createReportSnapshot({
+        report: cur,
+        label: `Auto-backup before restoring "${snap.label}"`,
+        triggerType: 'before_restore',
+        actorName,
+      });
+
+      const restored: ReportData = {
+        ...structuredClone(snap.data),
+        id: cur.id,
+        version: cur.version,
+        locks: cur.locks,
+        updatedAt: new Date().toISOString(),
+      };
+      setActiveReport(restored);
+      await persistReport(restored);
+      void recordWorkspaceActivity({
+        reportId: cur.id,
+        reportTitle: restored.projectName || restored.title || 'Report',
+        actorName,
+        action: 'snapshot_restored',
+        summary: `Restored version "${snap.label}" (saved ${new Date(snap.createdAt).toLocaleString()})`,
+      });
+      notify(`Restored "${snap.label}" (your previous state was auto-saved as a backup).`);
+    },
+    [actorName, notify, persistReport]
+  );
+
+  // Smart Excel / Google Sheets Bulk Table Importer Apply
+  const handleApplyBulkImport = useCallback(
+    (mode: 'append' | 'replace', result: BulkImportPreviewResult) => {
+      const targetId = bulkImportModal.reportId || activeReportRef.current?.id;
+      if (!targetId) return;
+      const targetRep =
+        (targetId === activeReportRef.current?.id
+          ? activeReportRef.current
+          : reports.find((r) => r.id === targetId)) ?? activeReportRef.current;
+      if (!targetRep) return;
+
+      const secKey: LockableSectionKey =
+        result.target === 'incomes' || result.target === 'expenses'
+          ? 'sec04'
+          : result.target === 'prLinks'
+            ? 'sec05'
+            : 'sec03';
+      const lock = getActiveSectionLock(targetRep, secKey);
+      if (lock) {
+        notify(`Cannot bulk paste — ${LOCKABLE_SECTION_LABELS[secKey]} is locked by ${lock.entry.lockedBy}.`);
+        return;
+      }
+
+      // Auto-capture safety snapshot before bulk import
+      void createReportSnapshot({
+        report: targetRep,
+        label: `Before Bulk Paste (${BULK_TABLE_META[result.target].title})`,
+        triggerType: 'before_bulk_import',
+        actorName,
+      });
+
+      updateReportById(targetId, (prev) => {
+        if (result.target === 'committee' && result.committee) {
+          const existing = prev.committee.filter(
+            (m) => m.name.trim() || m.role.trim() || m.volunteerHours.trim()
+          );
+          return {
+            ...prev,
+            committee: mode === 'replace' ? result.committee : [...existing, ...result.committee],
+          };
+        }
+        if (result.target === 'rotaractAttendance' && result.attendance) {
+          const existing = prev.rotaractAttendance.filter((a) => a.clubName.trim() || a.count.trim());
+          return {
+            ...prev,
+            rotaractAttendance:
+              mode === 'replace' ? result.attendance : [...existing, ...result.attendance],
+          };
+        }
+        if (result.target === 'otherAttendance' && result.attendance) {
+          const existing = prev.otherAttendance.filter((a) => a.clubName.trim() || a.count.trim());
+          return {
+            ...prev,
+            otherAttendance:
+              mode === 'replace' ? result.attendance : [...existing, ...result.attendance],
+          };
+        }
+        if (result.target === 'incomes' && result.finance) {
+          const existing = prev.incomes.filter((f) => f.what.trim() || f.amount.trim());
+          return {
+            ...prev,
+            incomes: mode === 'replace' ? result.finance : [...existing, ...result.finance],
+          };
+        }
+        if (result.target === 'expenses' && result.finance) {
+          const existing = prev.expenses.filter((f) => f.what.trim() || f.amount.trim());
+          return {
+            ...prev,
+            expenses: mode === 'replace' ? result.finance : [...existing, ...result.finance],
+          };
+        }
+        if (result.target === 'prLinks' && result.prLinks) {
+          const existing = prev.prLinks.filter((l) => l.url.trim());
+          return {
+            ...prev,
+            prLinks: mode === 'replace' ? result.prLinks : [...existing, ...result.prLinks],
+          };
+        }
+        return prev;
+      });
+
+      void recordWorkspaceActivity({
+        reportId: targetRep.id,
+        reportTitle: targetRep.projectName || targetRep.title || 'Report',
+        actorName,
+        action: 'bulk_imported',
+        summary: `Bulk ${mode === 'replace' ? 'replaced' : 'imported'} ${result.validCount} row(s) into ${BULK_TABLE_META[result.target].title}`,
+      });
+      notify(
+        `${mode === 'replace' ? 'Replaced table with' : 'Appended'} ${result.validCount} row(s) in ${BULK_TABLE_META[result.target].title}.`
+      );
+    },
+    [actorName, bulkImportModal.reportId, notify, reports, updateReportById]
   );
 
   const handleSendScratchpadToAi = useCallback(
@@ -690,11 +1056,15 @@ export const App: React.FC = () => {
   const handleUpdateDesign = useCallback(
     (nextDesign: DesignConfig) => {
       if (!activeReport) return;
+      if (getActiveSectionLock(activeReport, 'design')) {
+        notifyLockedAttempt(['design']);
+        return;
+      }
       setDesignPast((p) => [...p.slice(-30), activeReport.design]);
       setDesignFuture([]);
       updateActiveReport((prev) => ({ ...prev, design: nextDesign }));
     },
-    [activeReport, updateActiveReport]
+    [activeReport, notifyLockedAttempt, updateActiveReport]
   );
 
   const handleDesignUndo = useCallback(() => {
@@ -791,6 +1161,21 @@ export const App: React.FC = () => {
     setAuditModalState({ open: false, fromExport: false });
     setRocketState({ phase: 'launching', fileName });
 
+    // Auto-create a pre-export restore checkpoint & record export in Activity Audit Trail
+    void createReportSnapshot({
+      report: activeReport,
+      label: `Before Export (${fileName})`,
+      triggerType: 'before_export',
+      actorName,
+    });
+    void recordWorkspaceActivity({
+      reportId: activeReport.id,
+      reportTitle: activeReport.projectName || activeReport.title || 'Report',
+      actorName,
+      action: 'report_exported',
+      summary: `Exported Word report "${fileName}"`,
+    });
+
     try {
       const [blob] = await Promise.all([
         exportDocxFile(activeReport),
@@ -813,7 +1198,7 @@ export const App: React.FC = () => {
     } finally {
       setExporting(false);
     }
-  }, [activeReport, notify]);
+  }, [activeReport, actorName, notify]);
 
   const handleExportClick = useCallback(() => {
     if (audit.mandatoryMissing > 0 || audit.qualityWarnings > 0) {
@@ -859,6 +1244,21 @@ export const App: React.FC = () => {
 
       // 1. Escape closes modals/popovers or clears Design Mode selection
       if (e.key === 'Escape') {
+        if (showCommandPalette) {
+          e.preventDefault();
+          setShowCommandPalette(false);
+          return;
+        }
+        if (bulkImportModal.open) {
+          e.preventDefault();
+          setBulkImportModal((s) => ({ ...s, open: false }));
+          return;
+        }
+        if (historyModal.open) {
+          e.preventDefault();
+          setHistoryModal((s) => ({ ...s, open: false }));
+          return;
+        }
         if (showShortcutsModal) {
           e.preventDefault();
           setShowShortcutsModal(false);
@@ -945,7 +1345,7 @@ export const App: React.FC = () => {
         }
         if (lower === 'k') {
           e.preventDefault();
-          setShowReportsModal((o) => !o);
+          setShowCommandPalette((o) => !o);
           return;
         }
         if (lower === 'i' && e.shiftKey) {
@@ -1024,6 +1424,11 @@ export const App: React.FC = () => {
         if (e.code === 'KeyU') {
           e.preventDefault();
           setShowDirectoryModal((o) => !o);
+          return;
+        }
+        if (e.code === 'KeyH') {
+          e.preventDefault();
+          setHistoryModal((s) => ({ open: !s.open, tab: 'history' }));
           return;
         }
         if (e.code === 'KeyL') {
@@ -1222,6 +1627,7 @@ export const App: React.FC = () => {
     session?.authenticated,
     showAccurateModal,
     showAiDrawer,
+    showCommandPalette,
     showDirectoryModal,
     showHelpModal,
     showImportDocxModal,
@@ -1230,6 +1636,8 @@ export const App: React.FC = () => {
     showReportsModal,
     showShortcutsModal,
     showToolsMenu,
+    bulkImportModal.open,
+    historyModal.open,
     tourStep,
   ]);
 
@@ -1383,6 +1791,13 @@ export const App: React.FC = () => {
     setDesignFuture([]);
     setShowReportsModal(false);
     selectSection('sec01');
+    void recordWorkspaceActivity({
+      reportId: rep.id,
+      reportTitle: rep.projectName || rep.title || 'Report',
+      actorName,
+      action: 'report_created',
+      summary: `Created new project report "${rep.projectName || rep.title}"`,
+    });
     notify(`Created "${rep.projectName || rep.title}".`);
     return rep;
   };
@@ -1429,6 +1844,11 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteReport = async (id: string) => {
+    const targetRep = reports.find((r) => r.id === id);
+    if (targetRep && isFullReportLocked(targetRep)) {
+      notify('Cannot delete an Approved & Locked report. Unlock it first.');
+      return;
+    }
     if (reports.length <= 1) {
       notify('Cannot delete the only report.');
       return;
@@ -1453,6 +1873,13 @@ export const App: React.FC = () => {
       setSyncConflict(null);
       await setMeta('activeReportId', remaining[0].id);
     }
+    void recordWorkspaceActivity({
+      reportId: id,
+      reportTitle: targetRep?.projectName || targetRep?.title || 'Report',
+      actorName,
+      action: 'report_deleted',
+      summary: `Deleted report "${targetRep?.projectName || targetRep?.title || id}"`,
+    });
     notify('Report deleted.');
   };
 
@@ -1526,6 +1953,13 @@ export const App: React.FC = () => {
     setShowReportsModal(false);
     const photoNote =
       imported.summary.photosCount > 0 ? ` + ${imported.summary.photosCount} photo(s)` : '';
+    void recordWorkspaceActivity({
+      reportId: saved.id,
+      reportTitle: saved.projectName || saved.title || 'Report',
+      actorName,
+      action: 'report_imported',
+      summary: `Imported Word report "${saved.projectName || saved.title}"${photoNote}`,
+    });
     notify(`Imported "${saved.projectName || saved.title}"${photoNote}.`);
   };
 
@@ -1658,6 +2092,21 @@ export const App: React.FC = () => {
         onRestoreUndoSnapshot={(snap) => {
           updateActiveReport(() => snap);
           notify('Reverted AI changes.');
+        }}
+        onBeforeAiMutation={(preSnapshot, summary) => {
+          void createReportSnapshot({
+            report: preSnapshot,
+            label: `Before AI: ${summary.slice(0, 48)}`,
+            triggerType: 'before_ai',
+            actorName,
+          });
+          void recordWorkspaceActivity({
+            reportId: preSnapshot.id,
+            reportTitle: preSnapshot.projectName || preSnapshot.title || 'Report',
+            actorName,
+            action: 'ai_updated',
+            summary: `AI Copilot: ${summary}`,
+          });
         }}
         onSessionExpired={handleSessionExpired}
       />
@@ -1792,6 +2241,10 @@ export const App: React.FC = () => {
         }
         onClose={placement.mode === 'dock' ? () => mt.setDock(placement.slot, null) : undefined}
         onOpenDirectory={() => setShowDirectoryModal(true)}
+        onLockSection={handleLockSection}
+        onUnlockSection={handleUnlockSection}
+        onToggleReportLock={handleToggleReportLock}
+        onOpenBulkImport={(target, reportId) => setBulkImportModal({ open: true, target, reportId })}
         onNotify={notify}
       />
     );
@@ -1899,12 +2352,15 @@ export const App: React.FC = () => {
             className="btn btn-sm project-switcher-btn"
             data-tour="report-switcher"
             onClick={() => setShowReportsModal(true)}
-            title={`Switch or manage all ${reports.length} club report(s) (Cmd/Ctrl + K)`}
+            title={`Switch or manage all ${reports.length} club report(s) (Cmd/Ctrl + K for Global Search)`}
           >
             <FolderOpen size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             <span className="project-switcher-title">
               {activeReport.projectName || activeReport.title || 'Untitled Report'}
             </span>
+            {isFullReportLocked(activeReport) && (
+              <Lock size={12} style={{ color: 'var(--warning)', flexShrink: 0 }} />
+            )}
             <ChevronDown size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
           </button>
 
@@ -2048,6 +2504,9 @@ export const App: React.FC = () => {
               />
             </span>
           </button>
+
+          {/* Live Collaborators Presence Pill (only renders when teammates are on this report!) */}
+          <TopbarPresenceAvatars collaborators={collaborators} />
         </div>
 
         <div className="topbar-center">
@@ -2141,6 +2600,42 @@ export const App: React.FC = () => {
                     Files &amp; Export
                   </div>
                 </div>
+                <button
+                  type="button"
+                  className="member-menu-item"
+                  onClick={() => {
+                    setShowToolsMenu(false);
+                    setShowCommandPalette(true);
+                  }}
+                >
+                  <Search size={13.5} style={{ color: 'var(--accent)' }} />
+                  <span>Command Palette</span>
+                  <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>⌘K</kbd>
+                </button>
+                <button
+                  type="button"
+                  className="member-menu-item"
+                  onClick={() => {
+                    setShowToolsMenu(false);
+                    setHistoryModal({ open: true, tab: 'history' });
+                  }}
+                >
+                  <History size={13.5} style={{ color: 'var(--accent)' }} />
+                  <span>Version History</span>
+                  <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>Alt+H</kbd>
+                </button>
+                <button
+                  type="button"
+                  className="member-menu-item"
+                  onClick={() => {
+                    setShowToolsMenu(false);
+                    setHistoryModal({ open: true, tab: 'activity' });
+                  }}
+                >
+                  <Activity size={13.5} style={{ color: 'var(--success)' }} />
+                  <span>Activity Audit Trail</span>
+                </button>
+                <div className="menu-divider" />
                 <button
                   type="button"
                   className="member-menu-item"
@@ -2368,6 +2863,8 @@ export const App: React.FC = () => {
             mt.resetLayout();
             notify('Reset workspace layout to Classic Studio.');
           }}
+          onOpenCommandPalette={() => setShowCommandPalette(true)}
+          onOpenHistory={(tab) => setHistoryModal({ open: true, tab: tab || 'history' })}
           onTabDragSnapHover={mt.setSnapPreview}
           onDropReportTabToSnap={(repId, zone) => {
             setAppMode('data');
@@ -2445,6 +2942,12 @@ export const App: React.FC = () => {
                         }}
                       >
                         <span>{sec.label}</span>
+                        {getActiveSectionLock(activeReport, sec.id) && (
+                          <Lock
+                            size={11}
+                            style={{ color: 'var(--warning)', flexShrink: 0, marginLeft: 'auto' }}
+                          />
+                        )}
                         {sec.warnKey && (
                           <span className={`nav-badge ${secIssues.length > 0 ? 'warn' : 'ok'}`}>
                             {secIssues.length > 0 ? secIssues.length : '✓'}
@@ -2590,6 +3093,17 @@ export const App: React.FC = () => {
               onNotify={notify}
             />
             <div className="design-studio-body">
+              {getActiveSectionLock(activeReport, 'design') && (
+                <div style={{ position: 'absolute', top: 10, left: '50%', transform: 'translateX(-50%)', zIndex: 35, width: 'min(640px, calc(100% - 24px))' }}>
+                  <LockControlsBar
+                    section="design"
+                    lockInfo={getActiveSectionLock(activeReport, 'design')}
+                    onLockSection={(sec, role, note) => handleLockSection(activeReport.id, sec, role, note)}
+                    onUnlockSection={(sec) => handleUnlockSection(activeReport.id, sec)}
+                    onToggleReportLock={(lock, role, note) => handleToggleReportLock(activeReport.id, lock, role, note)}
+                  />
+                </div>
+              )}
               <InteractiveDocCanvas
                 report={activeReport}
                 metadata={metadata}
@@ -2598,6 +3112,7 @@ export const App: React.FC = () => {
                 zoom={designZoom}
                 autoFit={designAutoFit}
                 snapEnabled={designSnap}
+                designLocked={Boolean(getActiveSectionLock(activeReport, 'design'))}
                 onSelect={setDesignSelection}
                 onActivePageChange={setDesignActivePage}
                 onUpdateReport={updateActiveReport}
@@ -2698,12 +3213,24 @@ export const App: React.FC = () => {
                   </div>
                 </div>
               )}
+              <SectionPresenceBanner
+                collaborators={collaborators}
+                activeSection={presenceSection}
+                remoteUpdate={syncConflict ? null : remoteUpdate}
+                onPullLatest={() => void loadWorkspaceData('cloud', true)}
+                refreshing={refreshingCloud}
+              />
               <div ref={editorScrollRef} className={`editor-scroll ${isZenActive ? 'focus-mode-scroll' : ''}`}>
                 <div key={activeSection} className={`${isZenActive ? 'focus-mode-editor ' : ''}section-enter`}>
                   {activeSection === 'sec08' ? (
                     <Suspense fallback={<WorkspaceLoader label="Loading photo studio..." compact />}>
                       <PhotoSection
                         report={activeReport}
+                        isLocked={Boolean(getActiveSectionLock(activeReport, 'sec08'))}
+                        lockInfo={getActiveSectionLock(activeReport, 'sec08')}
+                        onLockSection={(sec, role, note) => handleLockSection(activeReport.id, sec, role, note)}
+                        onUnlockSection={(sec) => handleUnlockSection(activeReport.id, sec)}
+                        onToggleReportLock={(lock, role, note) => handleToggleReportLock(activeReport.id, lock, role, note)}
                         onChange={updateActiveReport}
                         onNotify={notify}
                       />
@@ -2716,6 +3243,15 @@ export const App: React.FC = () => {
                       directory={directory}
                       sectionIssues={audit.issues.filter((i) => i.sectionId === activeSection)}
                       highlightedSubSection={highlightedSubSection}
+                      isLocked={Boolean(getActiveSectionLock(activeReport, activeSection))}
+                      lockInfo={getActiveSectionLock(activeReport, activeSection)}
+                      financeLocked={Boolean(getActiveSectionLock(activeReport, 'sec04'))}
+                      onLockSection={(sec, role, note) => handleLockSection(activeReport.id, sec, role, note)}
+                      onUnlockSection={(sec) => handleUnlockSection(activeReport.id, sec)}
+                      onToggleReportLock={(lock, role, note) => handleToggleReportLock(activeReport.id, lock, role, note)}
+                      onOpenBulkImport={(target) =>
+                        setBulkImportModal({ open: true, target, reportId: activeReport.id })
+                      }
                       onOpenDirectory={() => setShowDirectoryModal(true)}
                       onChange={updateActiveReport}
                     />
@@ -3240,6 +3776,8 @@ export const App: React.FC = () => {
               onSetTheme={setPreference}
               onOpenDirectory={() => setShowDirectoryModal(true)}
               onOpenScratchpad={() => setShowMobileScratchpad(true)}
+              onOpenCommandPalette={() => setShowCommandPalette(true)}
+              onOpenHistory={(tab) => setHistoryModal({ open: true, tab })}
               onToggleInspector={() => setInspectorOpen((o) => !o)}
               onOpenGuide={() => setShowHelpModal(true)}
               onSyncCloud={() => void loadWorkspaceData('cloud', true)}
@@ -3248,6 +3786,136 @@ export const App: React.FC = () => {
             />
           )}
         </>
+      )}
+
+      {/* GLOBAL COMMAND PALETTE (⌘K) */}
+      {showCommandPalette && (
+        <Suspense fallback={null}>
+          <CommandPaletteModal
+            open={showCommandPalette}
+            reports={reports}
+            activeReport={activeReport}
+            activeSection={activeSection}
+            sections={SECTIONS}
+            audit={audit}
+            appMode={appMode}
+            focusMode={focusMode}
+            isCloudMode={isCloudMode}
+            theme={preference}
+            onClose={() => setShowCommandPalette(false)}
+            onSwitchReport={(rep, jumpSec) => {
+              void handleSwitchReport(rep);
+              if (jumpSec) {
+                setAppMode('data');
+                selectSection(jumpSec);
+                if (isMobile) setMobileTab('write');
+              }
+            }}
+            onOpenReportInSplit={(repId, jumpSec) => {
+              setAppMode('data');
+              mt.dropReportTabToSnap(repId, 'dock-right');
+              if (jumpSec) mt.updateDockConfig('right', { targetSection: jumpSec });
+              const target = reports.find((r) => r.id === repId);
+              notify(`Opened "${target?.projectName || target?.title || 'Report'}" in Split View.`);
+            }}
+            onSelectSection={(secId, subId) => {
+              setAppMode('data');
+              if (isMobile) setMobileTab('write');
+              navigateToSubSection(secId, subId);
+            }}
+            onOpenBulkImport={(target) => {
+              setAppMode('data');
+              setBulkImportModal({ open: true, target, reportId: activeReport.id });
+            }}
+            onOpenHistory={(tab) => setHistoryModal({ open: true, tab })}
+            onSaveCheckpoint={() => void handleSaveManualCheckpoint()}
+            onToggleSectionLock={(sec) => {
+              const curLock = getActiveSectionLock(activeReport, sec);
+              if (curLock?.scope === 'section') {
+                handleUnlockSection(activeReport.id, sec);
+              } else if (curLock?.scope === 'report') {
+                notify('Entire report is Approved & Locked. Unlock the report first.');
+              } else {
+                handleLockSection(
+                  activeReport.id,
+                  sec,
+                  sec === 'sec04' ? 'Treasurer' : 'Project Chair',
+                  sec === 'sec04' ? 'Figures & receipts verified' : 'Section finalized'
+                );
+              }
+            }}
+            onToggleFullReportLock={() =>
+              handleToggleReportLock(activeReport.id, !isFullReportLocked(activeReport))
+            }
+            onRunAiWorkflow={(prompt) => handleSendScratchpadToAi(prompt)}
+            onApplyPreset={(preset) => {
+              setAppMode('data');
+              if (preset === 'triple_ai') setShowAiDrawer(false);
+              mt.applyPreset(preset);
+              notify('Applied workspace layout preset.');
+            }}
+            onToggleSplitView={() => {
+              setAppMode('data');
+              mt.toggleSplitEditor();
+            }}
+            onOpenFloatingWindow={(kind) => {
+              if (kind === 'ai') setShowAiDrawer(false);
+              mt.openFloatingWindow(kind);
+            }}
+            onTileWindows={() => mt.tileAllFloating()}
+            onResetLayout={() => mt.resetLayout()}
+            onExportDocx={handleExportClick}
+            onPrintPdf={handlePrintPdf}
+            onExportJson={handleExportJson}
+            onOpenAudit={() => setAuditModalState({ open: true, fromExport: false })}
+            onAutoFix={handleAutoFix}
+            onNewReport={() => void handleCreateReport()}
+            onDuplicateReport={() => void handleDuplicateReport(activeReport)}
+            onImportDocx={() => setShowImportDocxModal(true)}
+            onOpenDirectory={() => setShowDirectoryModal(true)}
+            onToggleDesignMode={() => {
+              setFocusMode(false);
+              setAppMode((m) => (m === 'data' ? 'design' : 'data'));
+            }}
+            onToggleFocusMode={() => {
+              setAppMode('data');
+              setFocusMode((f) => !f);
+            }}
+            onSetTheme={setPreference}
+            onSyncCloud={() => void loadWorkspaceData('cloud', true)}
+            onOpenShortcuts={() => setShowShortcutsModal(true)}
+            onOpenGuide={() => setShowHelpModal(true)}
+          />
+        </Suspense>
+      )}
+
+      {/* SMART EXCEL / GOOGLE SHEETS BULK TABLE IMPORTER MODAL */}
+      {bulkImportModal.open && (
+        <Suspense fallback={null}>
+          <BulkTableImportModal
+            open={bulkImportModal.open}
+            initialTarget={bulkImportModal.target}
+            directory={directory}
+            onApply={handleApplyBulkImport}
+            onClose={() => setBulkImportModal((s) => ({ ...s, open: false }))}
+          />
+        </Suspense>
+      )}
+
+      {/* VERSION HISTORY (TIME MACHINE) & ACTIVITY AUDIT TRAIL MODAL */}
+      {historyModal.open && (
+        <Suspense fallback={null}>
+          <HistoryAndActivityModal
+            open={historyModal.open}
+            initialTab={historyModal.tab}
+            report={activeReport}
+            actorName={actorName}
+            isCloudMode={isCloudMode}
+            onRestoreSnapshot={handleRestoreSnapshot}
+            onSnapshotSaved={(meta) => notify(`Saved checkpoint "${meta.label}".`)}
+            onClose={() => setHistoryModal((s) => ({ ...s, open: false }))}
+          />
+        </Suspense>
       )}
 
       <ExportRocketOverlay state={rocketState} />

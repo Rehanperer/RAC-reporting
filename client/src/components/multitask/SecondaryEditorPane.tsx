@@ -1,7 +1,9 @@
 import React, { Suspense, lazy } from 'react';
 import { ArrowLeftRight, ExternalLink, PanelLeft, PanelRight, X } from 'lucide-react';
-import type { ClubDirectory, ReportData, TemplateMetadata } from '../../../../shared/types';
+import type { ClubDirectory, LockableSectionKey, ReportData, TemplateMetadata } from '../../../../shared/types';
 import { runPreSubmissionAudit } from '../../../../shared/audit';
+import { getActiveSectionLock } from '../../../../shared/collab';
+import type { BulkTableTarget } from '../../../../shared/bulkImport';
 import { FormSections, type SectionId } from '../form/FormSections';
 import { WorkspaceLoader } from '../ui/MotionEffects';
 
@@ -39,6 +41,10 @@ interface SecondaryEditorPaneProps {
   onFlipDockSide?: () => void;
   onClose?: () => void;
   onOpenDirectory: () => void;
+  onLockSection?: (reportId: string, section: LockableSectionKey, role?: string, note?: string) => void;
+  onUnlockSection?: (reportId: string, section: LockableSectionKey) => void;
+  onToggleReportLock?: (reportId: string, lock: boolean, role?: string, note?: string) => void;
+  onOpenBulkImport?: (target: BulkTableTarget, reportId: string) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -59,6 +65,10 @@ export const SecondaryEditorPane: React.FC<SecondaryEditorPaneProps> = ({
   onFlipDockSide,
   onClose,
   onOpenDirectory,
+  onLockSection,
+  onUnlockSection,
+  onToggleReportLock,
+  onOpenBulkImport,
   onNotify,
 }) => {
   const targetReport =
@@ -71,6 +81,8 @@ export const SecondaryEditorPane: React.FC<SecondaryEditorPaneProps> = ({
   const isSameReport = targetReport.id === activeReportId;
   const audit = runPreSubmissionAudit(targetReport);
   const secIssues = audit.issues.filter((i) => i.sectionId === targetSection);
+  const secLockInfo = getActiveSectionLock(targetReport, targetSection);
+  const financeLocked = Boolean(getActiveSectionLock(targetReport, 'sec04'));
 
   return (
     <div className="secondary-editor-root">
@@ -161,6 +173,11 @@ export const SecondaryEditorPane: React.FC<SecondaryEditorPaneProps> = ({
           <Suspense fallback={<WorkspaceLoader label="Loading photos..." compact />}>
             <PhotoSection
               report={targetReport}
+              isLocked={Boolean(secLockInfo)}
+              lockInfo={secLockInfo}
+              onLockSection={onLockSection ? (sec, role, note) => onLockSection(targetReport.id, sec, role, note) : undefined}
+              onUnlockSection={onUnlockSection ? (sec) => onUnlockSection(targetReport.id, sec) : undefined}
+              onToggleReportLock={onToggleReportLock ? (lock, role, note) => onToggleReportLock(targetReport.id, lock, role, note) : undefined}
               onChange={(updater) => onUpdateTargetReport(targetReport.id, updater)}
               onNotify={onNotify}
             />
@@ -173,6 +190,13 @@ export const SecondaryEditorPane: React.FC<SecondaryEditorPaneProps> = ({
             directory={directory}
             sectionIssues={secIssues}
             highlightedSubSection={null}
+            isLocked={Boolean(secLockInfo)}
+            lockInfo={secLockInfo}
+            financeLocked={financeLocked}
+            onLockSection={onLockSection ? (sec, role, note) => onLockSection(targetReport.id, sec, role, note) : undefined}
+            onUnlockSection={onUnlockSection ? (sec) => onUnlockSection(targetReport.id, sec) : undefined}
+            onToggleReportLock={onToggleReportLock ? (lock, role, note) => onToggleReportLock(targetReport.id, lock, role, note) : undefined}
+            onOpenBulkImport={onOpenBulkImport ? (t) => onOpenBulkImport(t, targetReport.id) : undefined}
             onOpenDirectory={onOpenDirectory}
             onChange={(updater) => onUpdateTargetReport(targetReport.id, updater)}
           />

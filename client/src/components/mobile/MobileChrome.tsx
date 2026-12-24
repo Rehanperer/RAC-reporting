@@ -30,6 +30,9 @@ import {
   List,
   Sliders,
   StickyNote,
+  Search,
+  History,
+  Activity,
 } from 'lucide-react';
 import type { AuditSummary } from '../../../../shared/types';
 import type { SectionId } from '../form/FormSections';
@@ -566,6 +569,8 @@ export const MobileMoreSheet: React.FC<{
   onSetTheme: (pref: ThemePreference) => void;
   onOpenDirectory: () => void;
   onOpenScratchpad: () => void;
+  onOpenCommandPalette: () => void;
+  onOpenHistory: (tab: 'history' | 'activity') => void;
   onToggleInspector: () => void;
   onOpenGuide: () => void;
   onSyncCloud: () => void;
@@ -580,6 +585,8 @@ export const MobileMoreSheet: React.FC<{
   onSetTheme,
   onOpenDirectory,
   onOpenScratchpad,
+  onOpenCommandPalette,
+  onOpenHistory,
   onToggleInspector,
   onOpenGuide,
   onSyncCloud,
@@ -623,6 +630,51 @@ export const MobileMoreSheet: React.FC<{
           </div>
         </button>
       )}
+
+      <button
+        type="button"
+        className="mobile-action-row"
+        onClick={() => {
+          onClose();
+          onOpenCommandPalette();
+        }}
+      >
+        <Search size={17} style={{ color: 'var(--accent)' }} />
+        <div className="menu-item-stack">
+          <span>Quick Search &amp; Actions</span>
+          <small>Search inside all reports, jump sections, AI &amp; bulk paste</small>
+        </div>
+      </button>
+
+      <button
+        type="button"
+        className="mobile-action-row"
+        onClick={() => {
+          onClose();
+          onOpenHistory('history');
+        }}
+      >
+        <History size={17} style={{ color: 'var(--accent)' }} />
+        <div className="menu-item-stack">
+          <span>Version History (Time Machine)</span>
+          <small>Save checkpoints, inspect diffs &amp; restore older versions</small>
+        </div>
+      </button>
+
+      <button
+        type="button"
+        className="mobile-action-row"
+        onClick={() => {
+          onClose();
+          onOpenHistory('activity');
+        }}
+      >
+        <Activity size={17} style={{ color: 'var(--success)' }} />
+        <div className="menu-item-stack">
+          <span>Activity Audit Trail</span>
+          <small>See who edited, locked, imported, or exported reports</small>
+        </div>
+      </button>
 
       <button
         type="button"

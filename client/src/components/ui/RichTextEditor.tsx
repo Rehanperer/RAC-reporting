@@ -47,6 +47,7 @@ interface RichTextEditorProps {
   minHeight?: number;
   className?: string;
   compact?: boolean;
+  readOnly?: boolean;
 }
 
 const TEXT_COLORS: Array<{ label: string; hex: string | null }> = [
@@ -305,6 +306,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   minHeight = 110,
   className = '',
   compact = false,
+  readOnly = false,
 }) => {
   const editorRef = useRef<HTMLDivElement>(null);
   const lastEmittedRef = useRef<string>(value);
@@ -475,6 +477,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   };
 
   const exec = (cmd: string, val?: string) => {
+    if (readOnly) return;
     const el = editorRef.current;
     if (!el) return;
     el.focus();
@@ -617,6 +620,10 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   // Smart Paste: preserves bold, italic, underline, colors, headings, links, and bullet/numbered lists
   // pasted directly from Microsoft Word, Google Docs, ChatGPT, Notion, websites, or Markdown!
   const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    if (readOnly) {
+      e.preventDefault();
+      return;
+    }
     e.preventDefault();
     const rawHtml = e.clipboardData.getData('text/html');
     const rawPlain = e.clipboardData.getData('text/plain');
@@ -665,6 +672,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
 
   // Live typing shortcuts: Tab/Shift+Tab for nested lists, `- ` / `1. ` / `> ` auto-lists, Cmd+Shift+X strike
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (readOnly) return;
     const mod = e.metaKey || e.ctrlKey;
 
     if (mod && e.shiftKey && e.key.toLowerCase() === 'x') {
@@ -735,8 +743,9 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   const keepFocus = (e: React.SyntheticEvent) => e.preventDefault();
 
   return (
-    <div className={`rte-shell${focused ? ' focused' : ''}${expanded ? ' expanded' : ''} ${className}`}>
+    <div className={`rte-shell${focused ? ' focused' : ''}${expanded ? ' expanded' : ''}${readOnly ? ' rte-readonly' : ''} ${className}`}>
       {/* TOP FORMATTING TOOLBAR */}
+      {!readOnly && (
       <div className="rte-toolbar" role="toolbar" aria-label="Text formatting toolbar">
         {/* Block Style Dropdown */}
         <select
@@ -1024,6 +1033,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
           {expanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
         </button>
       </div>
+      )}
 
       {/* INLINE SUB-BAR FOR COLOR / HIGHLIGHT / HYPERLINK (NEVER CLIPS ON MOBILE OR NARROW PANES!) */}
       {openMenu === 'color' && (
@@ -1122,21 +1132,24 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
         <div
           ref={editorRef}
           className="rte-content"
-          contentEditable
+          contentEditable={!readOnly}
           suppressContentEditableWarning
           role="textbox"
           aria-multiline="true"
+          aria-readonly={readOnly || undefined}
           style={{ minHeight: expanded ? Math.max(300, minHeight) : minHeight }}
           onFocus={() => {
+            if (readOnly) return;
             setFocused(true);
             setOpenMenu(null);
             refreshActiveFormats();
           }}
           onBlur={() => {
             setFocused(false);
-            emitChange();
+            if (!readOnly) emitChange();
           }}
           onInput={() => {
+            if (readOnly) return;
             scheduleEmitChange();
             refreshActiveFormats();
           }}

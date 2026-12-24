@@ -1,0 +1,375 @@
+import type {
+  ActivityLogEntry,
+  CollaboratorPresence,
+  ReportData,
+  ReportSnapshotMeta,
+  ReportSnapshotTrigger,
+} from '../../shared/types.js';
+import { ensureSchema, getSql } from '../_lib/db.js';
+import {
+  getAuthenticatedSession,
+  isCloudConfigured,
+  isValidResourceId,
+  jsonResponse,
+  parseJsonBody,
+  verifyCsrfAndOrigin,
+} from '../_lib/security.js';
+
+const MAX_SNAPSHOTS_PER_REPORT = 25;
+
+function cleanShortText(val: unknown, maxLen: number): string {
+  return String(val ?? '')
+    .replace(/[\x00-\x1F\x7F]/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+/**
+ * GET /api/workspace/collab
+ *  - ?resource=snapshots&reportId=<id> -> lists snapshot metadata (no heavy JSONB payload)
+ *  - ?resource=snapshots&reportId=<id>&snapshotId=<sid> -> returns full snapshot with data for diff/restore
+ *  - ?resource=activity[&reportId=<id>][&limit=60] -> lists workspace or per-report activity timeline
+ */
+export async function GET(request: Request): Promise<Response> {
+  try {
+    if (!isCloudConfigured()) {
+      return jsonResponse({ error: 'Shared cloud workspace is not configured.' }, 503);
+    }
+    const session = await getAuthenticatedSession(request);
+    if (!session) {
+      return jsonResponse({ error: 'Authentication required.' }, 401);
+    }
+
+    await ensureSchema();
+    const sql = getSql();
+    const url = new URL(request.url);
+    const resource = url.searchParams.get('resource') || 'activity';
+
+    if (resource === 'snapshots') {
+      const reportId = url.searchParams.get('reportId') || '';
+      if (!isValidResourceId(reportId)) {
+        return jsonResponse({ error: 'Invalid reportId.' }, 400);
+      }
+
+      const snapshotId = url.searchParams.get('snapshotId') || '';
+      if (snapshotId) {
+        if (!isValidResourceId(snapshotId)) {
+          return jsonResponse({ error: 'Invalid snapshotId.' }, 400);
+        }
+        const rows = await sql`
+          SELECT id, report_id, version, label, trigger_type, created_by, data, created_at
+          FROM report_snapshots
+          WHERE id = ${snapshotId} AND report_id = ${reportId}
+          LIMIT 1
+        `;
+        if (rows.length === 0) {
+          return jsonResponse({ error: 'Snapshot not found.' }, 404);
+        }
+        const r = rows[0] as Record<string, unknown>;
+        return jsonResponse({
+          snapshot: {
+            id: String(r.id),
+            reportId: String(r.report_id),
+            version: Number(r.version ?? 1),
+            label: String(r.label ?? ''),
+            triggerType: String(r.trigger_type ?? 'manual') as ReportSnapshotTrigger,
+            createdBy: String(r.created_by ?? ''),
+            createdAt: new Date(String(r.created_at)).toISOString(),
+            data: r.data as ReportData,
+          },
+        });
+      }
+
+      const rows = await sql`
+        SELECT id, report_id, version, label, trigger_type, created_by, created_at
+        FROM report_snapshots
+        WHERE report_id = ${reportId}
+        ORDER BY created_at DESC
+        LIMIT ${MAX_SNAPSHOTS_PER_REPORT}
+      `;
+
+      const snapshots: ReportSnapshotMeta[] = rows.map((r) => {
+        const rec = r as Record<string, unknown>;
+        return {
+          id: String(rec.id),
+          reportId: String(rec.report_id),
+          version: Number(rec.version ?? 1),
+          label: String(rec.label ?? ''),
+          triggerType: String(rec.trigger_type ?? 'manual') as ReportSnapshotTrigger,
+          createdBy: String(rec.created_by ?? ''),
+          createdAt: new Date(String(rec.created_at)).toISOString(),
+        };
+      });
+
+      return jsonResponse({ snapshots });
+    }
+
+    if (resource === 'activity') {
+      const reportId = url.searchParams.get('reportId') || '';
+      const rawLimit = Number(url.searchParams.get('limit') || '60');
+      const limit = Math.max(1, Math.min(100, Number.isFinite(rawLimit) ? rawLimit : 60));
+
+      const rows =
+        reportId && isValidResourceId(reportId)
+          ? await sql`
+              SELECT id, report_id, report_title, actor_name, action, summary, created_at
+              FROM workspace_activity
+              WHERE report_id = ${reportId}
+              ORDER BY created_at DESC
+              LIMIT ${limit}
+            `
+          : await sql`
+              SELECT id, report_id, report_title, actor_name, action, summary, created_at
+              FROM workspace_activity
+              ORDER BY created_at DESC
+              LIMIT ${limit}
+            `;
+
+      const activity: ActivityLogEntry[] = rows.map((r) => {
+        const rec = r as Record<string, unknown>;
+        return {
+          id: String(rec.id),
+          reportId: rec.report_id ? String(rec.report_id) : null,
+          reportTitle: String(rec.report_title ?? ''),
+          actorName: String(rec.actor_name ?? ''),
+          action: String(rec.action ?? 'report_saved') as ActivityLogEntry['action'],
+          summary: String(rec.summary ?? ''),
+          createdAt: new Date(String(rec.created_at)).toISOString(),
+        };
+      });
+
+      return jsonResponse({ activity });
+    }
+
+    return jsonResponse({ error: 'Unknown resource.' }, 400);
+  } catch (err) {
+    console.error('[GET /api/workspace/collab] error:', (err as Error).message);
+    return jsonResponse({ error: 'Failed to load workspace collaboration data.' }, 500);
+  }
+}
+
+/**
+ * POST /api/workspace/collab
+ * Multiplexed authenticated endpoint for:
+ *  - op: 'heartbeat' (presence upsert + returns active collaborators + latest report version)
+ *  - op: 'leave' (removes session presence cleanly on unload)
+ *  - op: 'create_snapshot' (persists report checkpoint + prunes beyond 25 + logs activity)
+ *  - op: 'delete_snapshot' (deletes a checkpoint)
+ *  - op: 'log_activity' (appends audit trail entry)
+ */
+export async function POST(request: Request): Promise<Response> {
+  try {
+    const csrf = verifyCsrfAndOrigin(request);
+    if (!csrf.ok) return jsonResponse({ error: csrf.error }, 403);
+
+    if (!isCloudConfigured()) {
+      return jsonResponse({ error: 'Shared cloud workspace is not configured.' }, 503);
+    }
+    const session = await getAuthenticatedSession(request);
+    if (!session) {
+      return jsonResponse({ error: 'Authentication required.' }, 401);
+    }
+
+    const parsed = await parseJsonBody<{
+      op?: string;
+      reportId?: string;
+      reportTitle?: string;
+      activeSection?: string;
+      snapshotId?: string;
+      label?: string;
+      triggerType?: ReportSnapshotTrigger;
+      data?: ReportData;
+      action?: ActivityLogEntry['action'];
+      summary?: string;
+    }>(request, 2_500_000);
+
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status);
+
+    await ensureSchema();
+    const sql = getSql();
+    const body = parsed.data;
+    const op = body.op;
+
+    if (op === 'heartbeat') {
+      const reportId = body.reportId || '';
+      if (!isValidResourceId(reportId)) {
+        return jsonResponse({ error: 'Invalid reportId.' }, 400);
+      }
+      const activeSection = cleanShortText(body.activeSection || 'cover', 32);
+
+      // Remove this session from any OTHER report so a member never shows on two reports simultaneously
+      await sql`
+        DELETE FROM report_presence
+        WHERE session_hash = ${session.tokenHash} AND report_id <> ${reportId}
+      `;
+
+      await sql`
+        INSERT INTO report_presence (report_id, session_hash, member_name, active_section, updated_at)
+        VALUES (${reportId}, ${session.tokenHash}, ${session.memberName}, ${activeSection}, NOW())
+        ON CONFLICT (report_id, session_hash)
+        DO UPDATE SET
+          member_name = EXCLUDED.member_name,
+          active_section = EXCLUDED.active_section,
+          updated_at = NOW()
+      `;
+
+      // Opportunistic lazy pruning of stale presence (> 3 min)
+      if (Math.random() < 0.25) {
+        await sql`
+          DELETE FROM report_presence
+          WHERE updated_at < NOW() - INTERVAL '3 minutes'
+        `;
+      }
+
+      const [presenceRows, reportRows] = await Promise.all([
+        sql`
+          SELECT session_hash, member_name, active_section, updated_at
+          FROM report_presence
+          WHERE report_id = ${reportId}
+            AND updated_at > NOW() - INTERVAL '45 seconds'
+          ORDER BY updated_at DESC
+        `,
+        sql`
+          SELECT version, updated_by, updated_at
+          FROM reports
+          WHERE id = ${reportId}
+          LIMIT 1
+        `,
+      ]);
+
+      const collaborators: CollaboratorPresence[] = presenceRows.map((r) => {
+        const rec = r as Record<string, unknown>;
+        const hash = String(rec.session_hash);
+        return {
+          sessionId: hash.slice(0, 12),
+          memberName: String(rec.member_name),
+          activeSection: String(rec.active_section),
+          updatedAt: new Date(String(rec.updated_at)).toISOString(),
+          isSelf: hash === session.tokenHash,
+        };
+      });
+
+      const repMeta = reportRows[0] as Record<string, unknown> | undefined;
+      return jsonResponse({
+        collaborators,
+        latestVersion: repMeta ? Number(repMeta.version ?? 1) : null,
+        latestUpdatedBy: repMeta ? String(repMeta.updated_by ?? '') : null,
+        latestUpdatedAt: repMeta?.updated_at ? new Date(String(repMeta.updated_at)).toISOString() : null,
+      });
+    }
+
+    if (op === 'leave') {
+      await sql`
+        DELETE FROM report_presence
+        WHERE session_hash = ${session.tokenHash}
+      `;
+      return jsonResponse({ ok: true });
+    }
+
+    if (op === 'create_snapshot') {
+      const reportId = body.reportId || body.data?.id || '';
+      if (!isValidResourceId(reportId) || !body.data || typeof body.data !== 'object') {
+        return jsonResponse({ error: 'Invalid snapshot payload.' }, 400);
+      }
+
+      const snapId =
+        body.snapshotId && isValidResourceId(body.snapshotId)
+          ? body.snapshotId
+          : `snap_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const label = cleanShortText(body.label || 'Manual Checkpoint', 100);
+      const triggerType: ReportSnapshotTrigger = body.triggerType || 'manual';
+      const version = Number(body.data.version ?? 1) || 1;
+      const reportTitle = cleanShortText(body.data.projectName || body.data.title || 'Untitled Report', 120);
+
+      const inserted = await sql`
+        INSERT INTO report_snapshots (id, report_id, version, label, trigger_type, created_by, data, created_at)
+        VALUES (${snapId}, ${reportId}, ${version}, ${label}, ${triggerType}, ${session.memberName}, ${JSON.stringify(body.data)}::jsonb, NOW())
+        RETURNING id, report_id, version, label, trigger_type, created_by, created_at
+      `;
+
+      // Prune oldest snapshots beyond cap so Neon storage stays crisp
+      await sql`
+        DELETE FROM report_snapshots
+        WHERE report_id = ${reportId}
+          AND id NOT IN (
+            SELECT id FROM report_snapshots
+            WHERE report_id = ${reportId}
+            ORDER BY created_at DESC
+            LIMIT ${MAX_SNAPSHOTS_PER_REPORT}
+          )
+      `;
+
+      if (triggerType === 'manual' || triggerType === 'before_restore') {
+        await sql`
+          INSERT INTO workspace_activity (report_id, report_title, actor_name, action, summary)
+          VALUES (
+            ${reportId},
+            ${reportTitle},
+            ${session.memberName},
+            'snapshot_created',
+            ${`Saved snapshot "${label}" (v${version})`}
+          )
+        `;
+      }
+
+      const rec = inserted[0] as Record<string, unknown>;
+      return jsonResponse(
+        {
+          snapshot: {
+            id: String(rec.id),
+            reportId: String(rec.report_id),
+            version: Number(rec.version ?? 1),
+            label: String(rec.label ?? ''),
+            triggerType: String(rec.trigger_type ?? 'manual') as ReportSnapshotTrigger,
+            createdBy: String(rec.created_by ?? ''),
+            createdAt: new Date(String(rec.created_at)).toISOString(),
+          } satisfies ReportSnapshotMeta,
+        },
+        201
+      );
+    }
+
+    if (op === 'delete_snapshot') {
+      const reportId = body.reportId || '';
+      const snapshotId = body.snapshotId || '';
+      if (!isValidResourceId(reportId) || !isValidResourceId(snapshotId)) {
+        return jsonResponse({ error: 'Invalid ID.' }, 400);
+      }
+      await sql`
+        DELETE FROM report_snapshots
+        WHERE id = ${snapshotId} AND report_id = ${reportId}
+      `;
+      return jsonResponse({ ok: true });
+    }
+
+    if (op === 'log_activity') {
+      const reportId = body.reportId && isValidResourceId(body.reportId) ? body.reportId : null;
+      const reportTitle = cleanShortText(body.reportTitle || '', 120);
+      const action = cleanShortText(body.action || 'report_saved', 40);
+      const summary = cleanShortText(body.summary || '', 260);
+
+      await sql`
+        INSERT INTO workspace_activity (report_id, report_title, actor_name, action, summary)
+        VALUES (${reportId}, ${reportTitle}, ${session.memberName}, ${action}, ${summary})
+      `;
+
+      // Opportunistic cap at latest 500 activity entries
+      if (Math.random() < 0.1) {
+        await sql`
+          DELETE FROM workspace_activity
+          WHERE id NOT IN (
+            SELECT id FROM workspace_activity
+            ORDER BY created_at DESC
+            LIMIT 500
+          )
+        `;
+      }
+      return jsonResponse({ ok: true }, 201);
+    }
+
+    return jsonResponse({ error: 'Unknown collaboration operation.' }, 400);
+  } catch (err) {
+    console.error('[POST /api/workspace/collab] error:', (err as Error).message);
+    return jsonResponse({ error: 'Workspace collaboration request failed.' }, 500);
+  }
+}

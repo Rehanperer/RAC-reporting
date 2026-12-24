@@ -7,6 +7,11 @@ import {
 } from '../../../../shared/types';
 import type { AiActionCall } from '../../../../shared/aiTypes';
 import { canonicalizeRichValue, smartPlainTextToHtml } from '../../../../shared/richText';
+import {
+  LOCKABLE_SECTION_LABELS,
+  getActiveSectionLock,
+  isFullReportLocked,
+} from '../../../../shared/collab';
 
 export type AiSectionId =
   | 'cover'
@@ -112,6 +117,17 @@ export async function executeAiAction(
   try {
     switch (call.name) {
       case 'update_report_fields': {
+        const fullLock = isFullReportLocked(ctx.activeReport);
+        if (fullLock) {
+          return {
+            id: call.id,
+            tool: call.name,
+            ok: false,
+            label: 'Skipped — Report is Approved & Locked',
+            detail: `Locked by ${fullLock.lockedBy}. Unlock report first to let AI edit fields.`,
+            mutatedReport: false,
+          };
+        }
         const touched: string[] = [];
         let sdgCount = 0;
 
@@ -229,6 +245,17 @@ export async function executeAiAction(
       }
 
       case 'update_committee_and_attendance': {
+        const secLock = getActiveSectionLock(ctx.activeReport, 'sec03');
+        if (secLock) {
+          return {
+            id: call.id,
+            tool: call.name,
+            ok: false,
+            label: `Skipped — ${LOCKABLE_SECTION_LABELS.sec03} is locked`,
+            detail: `Locked by ${secLock.entry.lockedBy}. Unlock section to allow AI edits.`,
+            mutatedReport: false,
+          };
+        }
         const mode = args.mode === 'replace' ? 'replace' : 'merge';
         const parts: string[] = [];
 
@@ -316,6 +343,17 @@ export async function executeAiAction(
       }
 
       case 'update_finance': {
+        const secLock = getActiveSectionLock(ctx.activeReport, 'sec04');
+        if (secLock) {
+          return {
+            id: call.id,
+            tool: call.name,
+            ok: false,
+            label: `Skipped — ${LOCKABLE_SECTION_LABELS.sec04} is locked`,
+            detail: `Locked by ${secLock.entry.lockedBy}. Unlock Finance to allow AI edits.`,
+            mutatedReport: false,
+          };
+        }
         const mode = args.mode === 'replace' ? 'replace' : 'merge';
         const parts: string[] = [];
 
@@ -369,6 +407,17 @@ export async function executeAiAction(
       }
 
       case 'update_pr_and_stakeholders': {
+        const fullLock = isFullReportLocked(ctx.activeReport);
+        if (fullLock) {
+          return {
+            id: call.id,
+            tool: call.name,
+            ok: false,
+            label: 'Skipped — Report is Approved & Locked',
+            detail: `Locked by ${fullLock.lockedBy}.`,
+            mutatedReport: false,
+          };
+        }
         const mode = args.mode === 'replace' ? 'replace' : 'merge';
         const parts: string[] = [];
 
@@ -626,6 +675,17 @@ export async function executeAiAction(
       }
 
       case 'update_design_style': {
+        const desLock = getActiveSectionLock(ctx.activeReport, 'design');
+        if (desLock) {
+          return {
+            id: call.id,
+            tool: call.name,
+            ok: false,
+            label: 'Skipped — Design Mode is locked',
+            detail: `Locked by ${desLock.entry.lockedBy}.`,
+            mutatedReport: false,
+          };
+        }
         if (args.resetToOriginal) {
           ctx.handleResetDesign();
           return {

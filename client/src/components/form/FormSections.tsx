@@ -1,17 +1,21 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Trash2, RotateCcw, Users, AlertTriangle, Search } from 'lucide-react';
+import { Plus, Trash2, RotateCcw, Users, AlertTriangle, Search, FileSpreadsheet } from 'lucide-react';
 import {
   computeReportTotals,
   parseNumericValue,
   type AuditIssue,
   type ClubDirectory,
   type CurrencyCode,
+  type LockableSectionKey,
   type ReportData,
+  type SectionLockEntry,
   type TemplateMetadata,
 } from '../../../../shared/types';
 import { countWords, detectPrPlatform } from '../../../../shared/audit';
 import { hasRichContent } from '../../../../shared/richText';
+import type { BulkTableTarget } from '../../../../shared/bulkImport';
 import { RichTextEditor } from '../ui/RichTextEditor';
+import { LockControlsBar } from '../collab/LockControlsBar';
 
 export type SectionId =
   | 'cover'
@@ -32,6 +36,13 @@ interface FormSectionProps {
   directory: ClubDirectory;
   sectionIssues: AuditIssue[];
   highlightedSubSection: string | null;
+  isLocked?: boolean;
+  lockInfo?: { entry: SectionLockEntry; scope: 'report' | 'section' } | null;
+  financeLocked?: boolean;
+  onLockSection?: (section: LockableSectionKey, role?: string, note?: string) => void;
+  onUnlockSection?: (section: LockableSectionKey) => void;
+  onToggleReportLock?: (lock: boolean, role?: string, note?: string) => void;
+  onOpenBulkImport?: (target: BulkTableTarget) => void;
   onOpenDirectory: () => void;
   onChange: (updater: (prev: ReportData) => ReportData) => void;
 }
@@ -58,6 +69,13 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
   directory,
   sectionIssues,
   highlightedSubSection,
+  isLocked = false,
+  lockInfo = null,
+  financeLocked = false,
+  onLockSection,
+  onUnlockSection,
+  onToggleReportLock,
+  onOpenBulkImport,
   onOpenDirectory,
   onChange,
 }) => {
@@ -118,8 +136,30 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
   const subCardClass = (subId: string) =>
     `card${highlightedSubSection === subId ? ' card-highlight-flash' : ''}`;
 
+  const renderLockBar = (showFullReportControl = false) =>
+    onLockSection && onUnlockSection ? (
+      <LockControlsBar
+        section={section}
+        lockInfo={lockInfo}
+        showFullReportControl={showFullReportControl}
+        onLockSection={onLockSection}
+        onUnlockSection={onUnlockSection}
+        onToggleReportLock={onToggleReportLock}
+      />
+    ) : null;
+
+  const wrapSection = (body: React.ReactNode, opts?: { showFullReportControl?: boolean; withIssues?: boolean }) => (
+    <>
+      {renderLockBar(Boolean(opts?.showFullReportControl))}
+      {opts?.withIssues && renderSectionIssueBanner()}
+      <fieldset disabled={isLocked} className="lock-fieldset">
+        {body}
+      </fieldset>
+    </>
+  );
+
   if (section === 'cover') {
-    return (
+    return wrapSection(
       <div className="card">
         <div className="card-header">
           <div>
@@ -151,9 +191,15 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
             />
           </div>
           <div className="field">
-            <label>Report Currency (Section 04 Finance)</label>
+            <label>
+              Report Currency (Section 04 Finance)
+              {financeLocked && !isLocked && (
+                <span style={{ fontSize: 11, color: 'var(--warning)', marginLeft: 6 }}>(Finance locked)</span>
+              )}
+            </label>
             <select
               className="select"
+              disabled={isLocked || financeLocked}
               value={report.currency}
               onChange={(e) => setField('currency', e.target.value as CurrencyCode)}
             >
@@ -165,7 +211,8 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
             </select>
           </div>
         </div>
-      </div>
+      </div>,
+      { showFullReportControl: true }
     );
   }
 
@@ -173,9 +220,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
     const dateOrderBad =
       Boolean(report.projectDate && report.projectInitiatedDate) &&
       report.projectInitiatedDate > report.projectDate;
-    return (
-      <>
-      {renderSectionIssueBanner()}
+    return wrapSection(
       <div className="card" data-subsection="sec01-main">
         <div className="card-header">
           <div>
@@ -311,17 +356,16 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
             </select>
           </div>
         </div>
-      </div>
-      </>
+      </div>,
+      { withIssues: true }
     );
   }
 
   if (section === 'sec02') {
     const obj2Mismatch = hasRichContent(report.objective2) !== hasRichContent(report.howObjective2Met);
     const obj3Mismatch = hasRichContent(report.objective3) !== hasRichContent(report.howObjective3Met);
-    return (
+    return wrapSection(
       <>
-        {renderSectionIssueBanner()}
         <div className={subCardClass('sec02-desc')} data-subsection="sec02-desc">
           <div className="card-header">
             <div>
@@ -339,6 +383,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
               <WordCount text={report.projectDescription} />
             </div>
             <RichTextEditor
+              readOnly={isLocked}
               value={report.projectDescription}
               onChange={(val) => setField('projectDescription', val)}
               minHeight={130}
@@ -353,6 +398,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
               <WordCount text={report.focusArea1} />
             </div>
             <RichTextEditor
+              readOnly={isLocked}
               value={report.focusArea1}
               onChange={(val) => setField('focusArea1', val)}
               minHeight={72}
@@ -365,6 +411,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
               <WordCount text={report.focusArea2} />
             </div>
             <RichTextEditor
+              readOnly={isLocked}
               value={report.focusArea2}
               onChange={(val) => setField('focusArea2', val)}
               minHeight={72}
@@ -377,6 +424,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
               <WordCount text={report.focusArea3} />
             </div>
             <RichTextEditor
+              readOnly={isLocked}
               value={report.focusArea3}
               onChange={(val) => setField('focusArea3', val)}
               minHeight={72}
@@ -391,6 +439,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
               <WordCount text={report.overallGoalsAndTakeaways} />
             </div>
             <RichTextEditor
+              readOnly={isLocked}
               value={report.overallGoalsAndTakeaways}
               onChange={(val) => setField('overallGoalsAndTakeaways', val)}
               minHeight={96}
@@ -413,6 +462,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
                   Objective {idx} {req && <span className="req-star">*</span>}
                 </label>
                 <RichTextEditor
+                  readOnly={isLocked}
                   className={mismatch && !hasRichContent(report[objKey]) ? 'field-issue-warn' : ''}
                   minHeight={84}
                   compact
@@ -429,6 +479,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
                   How Objective {idx} was met {req && <span className="req-star">*</span>}
                 </label>
                 <RichTextEditor
+                  readOnly={isLocked}
                   className={mismatch && !hasRichContent(report[metKey]) ? 'field-issue-warn' : ''}
                   minHeight={84}
                   compact
@@ -581,6 +632,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
           <div className="field">
             <label>Other Goals (Optional)</label>
             <RichTextEditor
+              readOnly={isLocked}
               minHeight={84}
               value={report.otherGoals}
               onChange={(val) => setField('otherGoals', val)}
@@ -588,7 +640,8 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
             />
           </div>
         </div>
-      </>
+      </>,
+      { withIssues: true }
     );
   }
 
@@ -642,9 +695,8 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
       if (k) nameCounts.set(k, (nameCounts.get(k) ?? 0) + 1);
     }
 
-    return (
+    return wrapSection(
       <>
-        {renderSectionIssueBanner()}
         <datalist id="dir-members-list">
           {directory.members.map((m) => (
             <option key={m.id} value={m.name}>{m.defaultRole ? `${m.name} (${m.defaultRole})` : m.name}</option>
@@ -696,18 +748,30 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
               </h2>
               <p className="card-subtitle">Rows expand automatically in the DOCX with repeated headers.</p>
             </div>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() =>
-                onChange((prev) => ({
-                  ...prev,
-                  committee: [...prev.committee, { id: uid('c'), name: '', role: '', volunteerHours: '' }],
-                }))
-              }
-            >
-              <Plus size={14} /> Add Member
-            </button>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {onOpenBulkImport && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => onOpenBulkImport('committee')}
+                  title="Copy-paste rows from Excel, Google Sheets, or Google Forms"
+                >
+                  <FileSpreadsheet size={13.5} style={{ color: 'var(--success)' }} /> Paste Excel / Sheets
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() =>
+                  onChange((prev) => ({
+                    ...prev,
+                    committee: [...prev.committee, { id: uid('c'), name: '', role: '', volunteerHours: '' }],
+                  }))
+                }
+              >
+                <Plus size={14} /> Add Member
+              </button>
+            </div>
           </div>
 
           {directory.members.length > 0 && (
@@ -850,18 +914,30 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
                 List down all the Rotaract clubs that attended and number of participants for each club.
               </div>
             </div>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() =>
-                onChange((prev) => ({
-                  ...prev,
-                  rotaractAttendance: [...prev.rotaractAttendance, { id: uid('ra'), clubName: '', count: '' }],
-                }))
-              }
-            >
-              <Plus size={14} /> Add Club
-            </button>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {onOpenBulkImport && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => onOpenBulkImport('rotaractAttendance')}
+                  title="Paste Rotaract club attendance counts from Excel or Google Sheets"
+                >
+                  <FileSpreadsheet size={13.5} style={{ color: 'var(--success)' }} /> Paste Excel / Sheets
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() =>
+                  onChange((prev) => ({
+                    ...prev,
+                    rotaractAttendance: [...prev.rotaractAttendance, { id: uid('ra'), clubName: '', count: '' }],
+                  }))
+                }
+              >
+                <Plus size={14} /> Add Club
+              </button>
+            </div>
           </div>
           {directory.rotaractClubs.length > 0 && (
             <div className="dir-chips" style={{ marginBottom: 8 }}>
@@ -968,18 +1044,30 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
             <strong>Other Project Attendance (Rotary / Interact / Corporate / Other)</strong>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() =>
-                onChange((prev) => ({
-                  ...prev,
-                  otherAttendance: [...prev.otherAttendance, { id: uid('oa'), clubName: '', count: '' }],
-                }))
-              }
-            >
-              <Plus size={14} /> Add Group
-            </button>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {onOpenBulkImport && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => onOpenBulkImport('otherAttendance')}
+                  title="Paste other attendance rows from Excel or Google Sheets"
+                >
+                  <FileSpreadsheet size={13.5} style={{ color: 'var(--success)' }} /> Paste Excel / Sheets
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() =>
+                  onChange((prev) => ({
+                    ...prev,
+                    otherAttendance: [...prev.otherAttendance, { id: uid('oa'), clubName: '', count: '' }],
+                  }))
+                }
+              >
+                <Plus size={14} /> Add Group
+              </button>
+            </div>
           </div>
           <div className="table-scroll" tabIndex={0} role="region" aria-label="Other Project Attendance">
           <table className="data-table mobile-cards" style={{ minWidth: 340 }}>
@@ -1070,7 +1158,8 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
             </div>
           </div>
         </div>
-      </>
+      </>,
+      { withIssues: true }
     );
   }
 
@@ -1078,10 +1167,8 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
     const fmt = (n: number) =>
       `${report.currency} ${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-    return (
-      <>
-        {renderSectionIssueBanner()}
-        <div className={subCardClass('sec04-incomes')} data-subsection="sec04-incomes">
+    return wrapSection(
+      <div className={subCardClass('sec04-incomes')} data-subsection="sec04-incomes">
           <div className="card-header">
             <div>
               <h2 className="card-title">Section 04: Finance</h2>
@@ -1108,18 +1195,30 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
             <strong>
               Incomes <span className="req-star">*</span>
             </strong>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() =>
-                onChange((prev) => ({
-                  ...prev,
-                  incomes: [...prev.incomes, { id: uid('inc'), what: '', date: '', amount: '' }],
-                }))
-              }
-            >
-              <Plus size={14} /> Add Income
-            </button>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {onOpenBulkImport && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => onOpenBulkImport('incomes')}
+                  title="Paste treasurer income rows from Excel or Google Sheets"
+                >
+                  <FileSpreadsheet size={13.5} style={{ color: 'var(--success)' }} /> Paste Excel / Sheets
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() =>
+                  onChange((prev) => ({
+                    ...prev,
+                    incomes: [...prev.incomes, { id: uid('inc'), what: '', date: '', amount: '' }],
+                  }))
+                }
+              >
+                <Plus size={14} /> Add Income
+              </button>
+            </div>
           </div>
           <div className="table-scroll" tabIndex={0} role="region" aria-label="Incomes" style={{ marginBottom: 20 }}>
           <table className="data-table mobile-cards" style={{ minWidth: 500 }}>
@@ -1214,18 +1313,30 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
             <strong>
               Expenses <span className="req-star">*</span>
             </strong>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() =>
-                onChange((prev) => ({
-                  ...prev,
-                  expenses: [...prev.expenses, { id: uid('exp'), what: '', date: '', amount: '' }],
-                }))
-              }
-            >
-              <Plus size={14} /> Add Expense
-            </button>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {onOpenBulkImport && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => onOpenBulkImport('expenses')}
+                  title="Paste treasurer expense rows from Excel or Google Sheets"
+                >
+                  <FileSpreadsheet size={13.5} style={{ color: 'var(--success)' }} /> Paste Excel / Sheets
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() =>
+                  onChange((prev) => ({
+                    ...prev,
+                    expenses: [...prev.expenses, { id: uid('exp'), what: '', date: '', amount: '' }],
+                  }))
+                }
+              >
+                <Plus size={14} /> Add Expense
+              </button>
+            </div>
           </div>
           <div className="table-scroll" tabIndex={0} role="region" aria-label="Expenses">
           <table className="data-table mobile-cards" style={{ minWidth: 500 }}>
@@ -1331,15 +1442,14 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
               </span>
             </div>
           </div>
-        </div>
-      </>
+        </div>,
+      { withIssues: true }
     );
   }
 
   if (section === 'sec05') {
-    return (
+    return wrapSection(
       <>
-        {renderSectionIssueBanner()}
         <div className={subCardClass('sec05-plan')} data-subsection="sec05-plan">
           <div className="card-header">
             <div>
@@ -1351,6 +1461,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
             <WordCount text={report.projectPlanning} />
           </div>
           <RichTextEditor
+            readOnly={isLocked}
             minHeight={148}
             value={report.projectPlanning}
             onChange={(val) => setField('projectPlanning', val)}
@@ -1417,18 +1528,30 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
               </h2>
               <p className="card-subtitle">Each row keeps real Word dropdowns for Phase and Paid status.</p>
             </div>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() =>
-                onChange((prev) => ({
-                  ...prev,
-                  prLinks: [...prev.prLinks, { id: uid('pr'), url: '', phase: '', paid: '' }],
-                }))
-              }
-            >
-              <Plus size={14} /> Add Link
-            </button>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {onOpenBulkImport && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => onOpenBulkImport('prLinks')}
+                  title="Paste PR links, phase, and paid status from Excel or Google Sheets"
+                >
+                  <FileSpreadsheet size={13.5} style={{ color: 'var(--success)' }} /> Paste Excel / Sheets
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() =>
+                  onChange((prev) => ({
+                    ...prev,
+                    prLinks: [...prev.prLinks, { id: uid('pr'), url: '', phase: '', paid: '' }],
+                  }))
+                }
+              >
+                <Plus size={14} /> Add Link
+              </button>
+            </div>
           </div>
           <div className="table-scroll" tabIndex={0} role="region" aria-label="Public Relations Links">
           <table className="data-table mobile-cards" style={{ minWidth: 540 }}>
@@ -1541,7 +1664,8 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
           </table>
           </div>
         </div>
-      </>
+      </>,
+      { withIssues: true }
     );
   }
 
@@ -1561,7 +1685,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
       });
     };
 
-    return (
+    return wrapSection(
       <div className="field-grid stakeholders-grid">
         <datalist id="dir-beneficiaries-list">
           {savedBeneficiaries.map((b) => (
@@ -1710,7 +1834,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
   }
 
   if (section === 'sec07') {
-    return (
+    return wrapSection(
       <div className="card">
         <div className="card-header">
           <h2 className="card-title">Section 07: Outcomes & Scope</h2>
@@ -1721,6 +1845,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
             <WordCount text={report.shortTermOutcomes} />
           </div>
           <RichTextEditor
+            readOnly={isLocked}
             minHeight={104}
             value={report.shortTermOutcomes}
             onChange={(val) => setField('shortTermOutcomes', val)}
@@ -1732,6 +1857,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
             <WordCount text={report.longTermOutcomes} />
           </div>
           <RichTextEditor
+            readOnly={isLocked}
             minHeight={104}
             value={report.longTermOutcomes}
             onChange={(val) => setField('longTermOutcomes', val)}
@@ -1743,6 +1869,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
             <WordCount text={report.scopeForImprovement} />
           </div>
           <RichTextEditor
+            readOnly={isLocked}
             minHeight={104}
             value={report.scopeForImprovement}
             onChange={(val) => setField('scopeForImprovement', val)}
@@ -1765,7 +1892,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
       }));
     };
 
-    return (
+    return wrapSection(
       <div className="card">
         <div className="card-header">
           <div>
@@ -1842,6 +1969,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
             <WordCount text={report.annualSummary.shortDescription} />
           </div>
           <RichTextEditor
+            readOnly={isLocked}
             minHeight={104}
             placeholder={
               hasRichContent(report.projectDescription)

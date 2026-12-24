@@ -14,8 +14,12 @@ import {
   Grid2x2,
   Check,
   ExternalLink,
+  Search,
+  History,
+  Lock,
 } from 'lucide-react';
 import type { ReportData } from '../../../../shared/types';
+import { isFullReportLocked } from '../../../../shared/collab';
 import {
   WORKSPACE_PRESETS,
   detectSnapZone,
@@ -43,6 +47,8 @@ interface WorkspaceTabBarProps {
   onApplyPreset: (preset: WorkspacePresetId) => void;
   onTileWindows: () => void;
   onResetLayout: () => void;
+  onOpenCommandPalette: () => void;
+  onOpenHistory: (tab?: 'history' | 'activity') => void;
   onTabDragSnapHover: (zone: SnapZone | null) => void;
   onDropReportTabToSnap: (reportId: string, zone: SnapZone) => void;
 }
@@ -65,6 +71,8 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
   onApplyPreset,
   onTileWindows,
   onResetLayout,
+  onOpenCommandPalette,
+  onOpenHistory,
   onTabDragSnapHover,
   onDropReportTabToSnap,
 }) => {
@@ -162,6 +170,9 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
               >
                 <FileText size={12.5} style={{ color: isActive ? 'var(--accent)' : 'var(--text-muted)', flexShrink: 0 }} />
                 <span className="report-tab-label">{rep.projectName || rep.title || 'Untitled Report'}</span>
+                {isFullReportLocked(rep) && (
+                  <Lock size={11} style={{ color: 'var(--warning)', flexShrink: 0 }} />
+                )}
                 {tabReports.length > 1 && (
                   <button
                     type="button"
@@ -256,6 +267,27 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
 
       {/* RIGHT: MULTITASKING QUICK CONTROLS */}
       <div className="multitask-controls">
+        <button
+          type="button"
+          className="mt-chip-btn cmd-trigger-chip"
+          onClick={onOpenCommandPalette}
+          title="Open Global Command Palette — search reports, text, sections, AI & actions (⌘/Ctrl + K)"
+        >
+          <Search size={12.5} />
+          <span>Search</span>
+          <kbd className="mt-kbd">⌘K</kbd>
+        </button>
+
+        <button
+          type="button"
+          className="mt-chip-btn"
+          onClick={() => onOpenHistory('history')}
+          title="Open Version History (Time Machine) & Activity Audit Trail (Alt + H)"
+        >
+          <History size={13} />
+          <span>History</span>
+        </button>
+
         <button
           type="button"
           className={`mt-chip-btn${hasSplitActive ? ' active' : ''}`}

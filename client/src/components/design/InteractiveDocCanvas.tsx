@@ -28,6 +28,7 @@ interface InteractiveDocCanvasProps {
   zoom: number;
   autoFit?: boolean;
   snapEnabled: boolean;
+  designLocked?: boolean;
   onSelect: (sel: DesignSelection) => void;
   onActivePageChange: (page: Exclude<DesignPageKey, 'header'>) => void;
   onUpdateReport: (updater: (prev: ReportData) => ReportData) => void;
@@ -129,6 +130,7 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
   zoom,
   autoFit,
   snapEnabled,
+  designLocked = false,
   onSelect,
   onActivePageChange,
   onUpdateReport,
@@ -195,6 +197,7 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
     (design.enabled && design.headerStars.replacementDataUrl) || metadata?.media.headerStarsDataUrl || '';
 
   const patchDesign = (partial: Partial<DesignConfig>) => {
+    if (designLocked) return;
     onUpdateDesign({ ...design, ...partial, enabled: true });
   };
 

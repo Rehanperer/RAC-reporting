@@ -61,6 +61,7 @@ interface AiAssistantDrawerProps {
   memberName?: string;
   actionContext: AiActionContext;
   onRestoreUndoSnapshot: (snap: ReportData) => void;
+  onBeforeAiMutation?: (preSnapshot: ReportData, summary: string) => void;
   onSessionExpired: () => void;
 }
 
@@ -268,6 +269,7 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
   memberName,
   actionContext,
   onRestoreUndoSnapshot,
+  onBeforeAiMutation,
   onSessionExpired,
 }) => {
   const [writingStyle, setWritingStyle] = useState<WritingStyleId>('district_citation');
@@ -365,6 +367,12 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
         }
         if (switchedOrCreated) {
           undoSnapshot = undefined;
+        } else if (undoSnapshot && onBeforeAiMutation) {
+          const mutSummary = executedActions
+            .filter((a) => a.mutatedReport)
+            .map((a) => a.label)
+            .join('; ');
+          onBeforeAiMutation(undoSnapshot, mutSummary || 'AI Copilot edits');
         }
       }
 

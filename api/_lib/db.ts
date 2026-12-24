@@ -88,6 +88,62 @@ export function ensureSchema(): Promise<void> {
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       `;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS report_presence (
+          report_id TEXT NOT NULL,
+          session_hash TEXT NOT NULL,
+          member_name TEXT NOT NULL,
+          active_section TEXT NOT NULL DEFAULT 'cover',
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (report_id, session_hash)
+        )
+      `;
+
+      await sql`
+        CREATE INDEX IF NOT EXISTS idx_report_presence_updated
+        ON report_presence (updated_at DESC)
+      `;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS report_snapshots (
+          id TEXT PRIMARY KEY,
+          report_id TEXT NOT NULL,
+          version INTEGER NOT NULL DEFAULT 1,
+          label TEXT NOT NULL DEFAULT '',
+          trigger_type TEXT NOT NULL DEFAULT 'manual',
+          created_by TEXT NOT NULL DEFAULT '',
+          data JSONB NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
+
+      await sql`
+        CREATE INDEX IF NOT EXISTS idx_report_snapshots_report_time
+        ON report_snapshots (report_id, created_at DESC)
+      `;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS workspace_activity (
+          id BIGSERIAL PRIMARY KEY,
+          report_id TEXT,
+          report_title TEXT NOT NULL DEFAULT '',
+          actor_name TEXT NOT NULL,
+          action TEXT NOT NULL,
+          summary TEXT NOT NULL DEFAULT '',
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
+
+      await sql`
+        CREATE INDEX IF NOT EXISTS idx_workspace_activity_time
+        ON workspace_activity (created_at DESC)
+      `;
+
+      await sql`
+        CREATE INDEX IF NOT EXISTS idx_workspace_activity_report_time
+        ON workspace_activity (report_id, created_at DESC)
+      `;
     })().catch((err) => {
       _schemaReady = null;
       throw err;
