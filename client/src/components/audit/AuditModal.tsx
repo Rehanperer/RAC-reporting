@@ -14,6 +14,7 @@ import type { SectionId } from '../form/FormSections';
 interface AuditModalProps {
   audit: AuditSummary;
   exportTriggered: boolean;
+  embedded?: boolean;
   onJumpToSection: (sectionId: SectionId, subSectionId?: string) => void;
   onAutoFix: () => void;
   onExportAnyway: () => void;
@@ -23,6 +24,7 @@ interface AuditModalProps {
 export const AuditModal: React.FC<AuditModalProps> = ({
   audit,
   exportTriggered,
+  embedded = false,
   onJumpToSection,
   onAutoFix,
   onExportAnyway,
@@ -85,7 +87,7 @@ export const AuditModal: React.FC<AuditModalProps> = ({
                 style={{ flexShrink: 0 }}
                 onClick={() => {
                   onJumpToSection(item.sectionId, item.subSectionId);
-                  onClose();
+                  if (!embedded) onClose();
                 }}
               >
                 Go <ArrowRight size={12} />
@@ -97,27 +99,26 @@ export const AuditModal: React.FC<AuditModalProps> = ({
     );
   };
 
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="modal-card"
-        style={{ maxWidth: 660 }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modal-header">
-          <div>
-            <strong>Smart Pre-Submission Audit</strong>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-              Report readiness: <strong style={{ color: 'var(--text-primary)' }}>{audit.completionPct}%</strong>
-              {' · '}
-              {audit.mandatoryMissing} mandatory missing · {audit.qualityWarnings} quality check(s)
-            </div>
+  const content = (
+    <div
+      className={embedded ? 'embedded-panel-card' : 'modal-card'}
+      style={embedded ? undefined : { maxWidth: 660 }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="modal-header">
+        <div>
+          <strong>Smart Pre-Submission Audit</strong>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+            Report readiness: <strong style={{ color: 'var(--text-primary)' }}>{audit.completionPct}%</strong>
+            {' · '}
+            {audit.mandatoryMissing} mandatory missing · {audit.qualityWarnings} quality check(s)
           </div>
-          {hasAutoFixable && (
-            <button type="button" className="btn btn-sm btn-primary" onClick={onAutoFix}>
-              <Wand2 size={13} /> Auto-Fix URLs & Spacing
-            </button>
-          )}
+        </div>
+        {hasAutoFixable && (
+          <button type="button" className="btn btn-sm btn-primary" onClick={onAutoFix}>
+            <Wand2 size={13} /> Auto-Fix URLs &amp; Spacing
+          </button>
+        )}
         </div>
 
         {/* Readiness Bar */}
@@ -179,16 +180,25 @@ export const AuditModal: React.FC<AuditModalProps> = ({
           )}
         </div>
 
-        <div className="modal-footer">
+      <div className="modal-footer">
+        {!embedded && (
           <button type="button" className="btn" onClick={onClose}>
             {exportTriggered ? 'Back to Edit' : 'Close'}
           </button>
-          <button type="button" className="btn btn-primary" onClick={onExportAnyway}>
-            <Download size={14} />
-            {audit.mandatoryMissing > 0 ? 'Export Draft DOCX Anyway' : 'Export DOCX Now'}
-          </button>
-        </div>
+        )}
+        <button type="button" className="btn btn-primary" onClick={onExportAnyway}>
+          <Download size={14} />
+          {audit.mandatoryMissing > 0 ? 'Export Draft DOCX Anyway' : 'Export DOCX Now'}
+        </button>
       </div>
+    </div>
+  );
+
+  if (embedded) return content;
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      {content}
     </div>
   );
 };

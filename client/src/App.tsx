@@ -36,6 +36,11 @@ import {
   Plus,
   Sparkles,
   Sliders,
+  Columns2,
+  StickyNote,
+  Eye,
+  ExternalLink,
+  X,
 } from 'lucide-react';
 import {
   createDefaultClubDirectory,
@@ -69,6 +74,20 @@ import {
 } from './state/db';
 import { useTheme } from './state/useTheme';
 import { useViewportMode, useVirtualKeyboardOpen } from './hooks/useMobile';
+import { useMultitaskWorkspace } from './hooks/useMultitaskWorkspace';
+import {
+  WINDOW_META,
+  computeSafeHorizontalSplits,
+  getSnapZonePreviewRect,
+  type DockSlot,
+  type DockedPaneConfig,
+  type WindowKind,
+} from './components/multitask/windowTypes';
+import { WorkspaceTabBar } from './components/multitask/WorkspaceTabBar';
+import { DockedPaneFrame } from './components/multitask/DockedPaneFrame';
+import { FloatingWindow } from './components/multitask/FloatingWindow';
+import { ScratchpadPanel } from './components/multitask/ScratchpadPanel';
+import { SecondaryEditorPane } from './components/multitask/SecondaryEditorPane';
 import { exportDocxFile, fetchTemplateMetadata } from './api/client';
 import {
   cloudDeleteReport,
@@ -277,16 +296,10 @@ export const App: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 860 : true
   );
-  const [previewOpen, setPreviewOpen] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 860 : true
-  );
   const [inspectorOpen, setInspectorOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 960 : true
   );
   const prevVwRef = useRef<number>(typeof window !== 'undefined' ? window.innerWidth : 1440);
-  const [previewWidth, setPreviewWidth] = useState(() =>
-    typeof window !== 'undefined' ? Math.min(540, Math.max(300, Math.round(window.innerWidth * 0.36))) : 520
-  );
   const [draggingSplit, setDraggingSplit] = useState(false);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [exporting, setExporting] = useState(false);
@@ -298,6 +311,8 @@ export const App: React.FC = () => {
   const [showHelpModal, setShowHelpModal] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [showAiDrawer, setShowAiDrawer] = useState(false);
+  const [queuedAiPrompt, setQueuedAiPrompt] = useState<string | null>(null);
+  const [showMobileScratchpad, setShowMobileScratchpad] = useState(false);
   const [tourStep, setTourStep] = useState<number | null>(null);
   const [auditModalState, setAuditModalState] = useState<{ open: boolean; fromExport: boolean }>({
     open: false,
@@ -580,6 +595,95 @@ export const App: React.FC = () => {
       });
     },
     [persistReport]
+  );
+
+  const allReportIds = useMemo(() => reports.map((r) => r.id), [reports]);
+  const mt = useMultitaskWorkspace({
+    activeReportId: activeReport?.id,
+    allReportIds,
+    activeSection,
+  });
+
+  const secondarySaveTimersRef = useRef<Record<string, number>>({});
+  const updateReportById = useCallback(
+    (reportId: string, updater: (prev: ReportData) => ReportData) => {
+      if (activeReportRef.current?.id === reportId) {
+        updateActiveReport(updater);
+        return;
+      }
+      setReports((prev) =>
+        prev.map((rep) => {
+          if (rep.id !== reportId) return rep;
+          const updated = updater(rep);
+          setSaveState('saving');
+          const oldTimer = secondarySaveTimersRef.current[reportId];
+          if (oldTimer) window.clearTimeout(oldTimer);
+          secondarySaveTimersRef.current[reportId] = window.setTimeout(() => {
+            void persistReport(updated);
+          }, 500);
+          return updated;
+        })
+      );
+    },
+    [persistReport, updateActiveReport]
+  );
+
+  const handleSendScratchpadToAi = useCallback(
+    (promptText: string) => {
+      setQueuedAiPrompt(promptText);
+      if (isMobile) {
+        setShowMobileScratchpad(false);
+        setMobileTab('ai');
+        setShowAiDrawer(true);
+        return;
+      }
+      const hasDockedAi =
+        mt.state.leftDock?.kind === 'ai' ||
+        mt.state.rightDock?.kind === 'ai' ||
+        mt.state.bottomDock?.kind === 'ai';
+      const floatAi = mt.state.floatingWindows.find((w) => w.kind === 'ai');
+      if (floatAi) {
+        mt.focusWindow(floatAi.id);
+      } else if (!hasDockedAi) {
+        setShowAiDrawer(true);
+      }
+    },
+    [isMobile, mt]
+  );
+
+  // Proportional Pointer-Event splitters for Left, Right & Bottom docked panes (zero layout breakage!)
+  const startDockSplitter = useCallback(
+    (e: React.PointerEvent, edge: 'left' | 'right' | 'bottom') => {
+      e.preventDefault();
+      setDraggingSplit(true);
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const startLeft = mt.state.leftRatio;
+      const startRight = mt.state.rightRatio;
+      const startBottom = mt.state.bottomRatio;
+      const wsW = Math.max(400, mt.wsSize.width);
+      const wsH = Math.max(300, mt.wsSize.height);
+
+      const onMove = (ev: PointerEvent) => {
+        if (edge === 'left') {
+          mt.setRatios({ leftRatio: startLeft + (ev.clientX - startX) / wsW });
+        } else if (edge === 'right') {
+          mt.setRatios({ rightRatio: startRight - (ev.clientX - startX) / wsW });
+        } else {
+          mt.setRatios({ bottomRatio: startBottom - (ev.clientY - startY) / wsH });
+        }
+      };
+      const onUp = () => {
+        setDraggingSplit(false);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [mt]
   );
 
   // Design Mode helpers with Undo/Redo
@@ -930,7 +1034,36 @@ export const App: React.FC = () => {
         if (e.code === 'KeyR') {
           e.preventDefault();
           if (appMode === 'design') setInspectorOpen((o) => !o);
-          else setPreviewOpen((o) => !o);
+          else if (mt.state.rightDock) mt.setDock('right', null);
+          else mt.setDock('right', { kind: 'preview' });
+          return;
+        }
+        if (e.code === 'KeyS') {
+          e.preventDefault();
+          mt.toggleSplitEditor();
+          notify('Toggled Dual Split View (Alt + S).');
+          return;
+        }
+        if (e.code === 'KeyN') {
+          e.preventDefault();
+          if (isMobile) setShowMobileScratchpad((o) => !o);
+          else mt.toggleScratchpad();
+          return;
+        }
+        if (e.code === 'KeyW') {
+          e.preventDefault();
+          mt.tileAllFloating();
+          notify('Tiled open floating windows.');
+          return;
+        }
+        if (e.code === 'BracketLeft') {
+          e.preventDefault();
+          mt.snapActiveFloatingWindow('float-left');
+          return;
+        }
+        if (e.code === 'BracketRight') {
+          e.preventDefault();
+          mt.snapActiveFloatingWindow('float-right');
           return;
         }
         if (e.code === 'KeyT') {
@@ -1080,7 +1213,9 @@ export const App: React.FC = () => {
     handlePrintPdf,
     handleUpdateDesign,
     isCloudMode,
+    isMobile,
     loadWorkspaceData,
+    mt,
     notify,
     persistReport,
     selectSection,
@@ -1098,24 +1233,17 @@ export const App: React.FC = () => {
     tourStep,
   ]);
 
-  // Keep layout panes cleanly clamped & gracefully auto-collapsed across window resizes
+  // Gracefully auto-collapse sidebar/inspector when browser narrows across breakpoints
   useEffect(() => {
     const onResize = () => {
       const vw = window.innerWidth;
       const prevVw = prevVwRef.current;
       prevVwRef.current = vw;
 
-      const sideW = sidebarOpen && !focusMode && vw > 860 ? (vw <= 1120 ? 214 : 244) : 0;
-      const minEditor = vw < 960 ? 280 : 360;
-      const maxPreview = Math.max(260, vw - sideW - minEditor);
-      setPreviewWidth((cur) => Math.max(260, Math.min(maxPreview, cur)));
-
       if (prevVw >= 860 && vw < 860) {
-        setPreviewOpen(false);
         setSidebarOpen(false);
       } else if (prevVw < 1080 && vw >= 1080) {
         setSidebarOpen(true);
-        setPreviewOpen(true);
       }
       if (prevVw >= 960 && vw < 960) {
         setInspectorOpen(false);
@@ -1125,33 +1253,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, [sidebarOpen, focusMode]);
-
-  // Splitter drag (Pointer Events for touch + mouse, dynamically clamped against viewport width)
-  const startSplitResize = (e: React.PointerEvent) => {
-    e.preventDefault();
-    setDraggingSplit(true);
-    const startX = e.clientX;
-    const startW = previewWidth;
-    const vw = window.innerWidth;
-    const sideW = sidebarOpen && !focusMode && vw > 860 ? (vw <= 1120 ? 214 : 244) : 0;
-    const minEditor = vw < 960 ? 300 : 380;
-    const maxPreview = Math.max(280, Math.min(820, vw - sideW - minEditor));
-
-    const onMove = (ev: PointerEvent) => {
-      const delta = startX - ev.clientX;
-      setPreviewWidth(Math.max(280, Math.min(maxPreview, startW + delta)));
-    };
-    const onUp = () => {
-      setDraggingSplit(false);
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
-  };
+  }, []);
 
   // Auto-open Welcome onboarding once for first-time members after workspace loads
   useEffect(() => {
@@ -1187,12 +1289,12 @@ export const App: React.FC = () => {
           selectSection(prep.section);
         }
         if (prep.needSidebar && window.innerWidth > 720) setSidebarOpen(true);
-        if (prep.needPreview && window.innerWidth > 720) setPreviewOpen(true);
+        if (prep.needPreview && window.innerWidth > 720) mt.setDock('right', { kind: 'preview' });
         if (prep.needInspector && window.innerWidth > 960) setInspectorOpen(true);
       }
       setTourStep(safeIdx);
     },
-    [selectSection]
+    [mt, selectSection]
   );
 
   const startTourAt = useCallback(
@@ -1494,11 +1596,16 @@ export const App: React.FC = () => {
     }
   };
 
-  const renderAiCopilot = (asMobileTab: boolean) => (
+  const renderAiCopilot = (opts?: { asMobileTab?: boolean; embedded?: boolean; hideHeader?: boolean; headerExtra?: React.ReactNode }) => (
     <Suspense fallback={<WorkspaceLoader label="Opening AI Copilot..." compact />}>
       <AiAssistantDrawer
         open
-        isMobileTab={asMobileTab}
+        isMobileTab={opts?.asMobileTab}
+        embedded={opts?.embedded}
+        hideHeader={opts?.hideHeader}
+        headerExtra={opts?.headerExtra}
+        queuedPrompt={queuedAiPrompt}
+        onQueuedPromptConsumed={() => setQueuedAiPrompt(null)}
         onClose={() => {
           setShowAiDrawer(false);
           if (isMobile) setMobileTab('write');
@@ -1556,6 +1663,176 @@ export const App: React.FC = () => {
       />
     </Suspense>
   );
+
+  const getWindowIcon = (kind: WindowKind) => {
+    switch (kind) {
+      case 'secondary_editor':
+        return <Columns2 size={13} />;
+      case 'preview':
+        return <Eye size={13} />;
+      case 'ai':
+        return <Sparkles size={13} />;
+      case 'scratchpad':
+        return <StickyNote size={13} />;
+      case 'directory':
+        return <Users size={13} />;
+      case 'audit':
+        return <ShieldCheck size={13} />;
+    }
+  };
+
+  const renderMultitaskContent = (
+    cfg: DockedPaneConfig,
+    placement: { mode: 'dock'; slot: DockSlot } | { mode: 'float'; winId: string }
+  ) => {
+    if (cfg.kind === 'preview') {
+      return (
+        <Suspense fallback={<WorkspaceLoader label="Loading live viewer..." compact />}>
+          <PreviewPane
+            report={renderReport}
+            metadata={metadata}
+            activeSection={activeSection}
+            allowExpand={placement.mode === 'dock'}
+          />
+        </Suspense>
+      );
+    }
+    if (cfg.kind === 'ai') {
+      return renderAiCopilot({ embedded: true, hideHeader: true });
+    }
+    if (cfg.kind === 'scratchpad') {
+      return <ScratchpadPanel onSendToAi={handleSendScratchpadToAi} onNotify={notify} />;
+    }
+    if (cfg.kind === 'directory') {
+      return (
+        <Suspense fallback={<WorkspaceLoader label="Loading Club Directory..." compact />}>
+          <ClubDirectoryModal
+            embedded
+            directory={directory}
+            currentReport={activeReport}
+            onSaveDirectory={(next) => void handleSaveDirectory(next)}
+            onClose={() => {
+              if (placement.mode === 'dock') mt.setDock(placement.slot, null);
+              else mt.closeFloatingWindow(placement.winId);
+            }}
+            onNotify={notify}
+          />
+        </Suspense>
+      );
+    }
+    if (cfg.kind === 'audit') {
+      return (
+        <Suspense fallback={<WorkspaceLoader label="Loading Smart Audit..." compact />}>
+          <AuditModal
+            embedded
+            audit={audit}
+            exportTriggered={false}
+            onJumpToSection={(secId, subId) => {
+              setAppMode('data');
+              navigateToSubSection(secId, subId);
+            }}
+            onAutoFix={handleAutoFix}
+            onExportAnyway={() => void performDocxExport()}
+            onClose={() => {
+              if (placement.mode === 'dock') mt.setDock(placement.slot, null);
+              else mt.closeFloatingWindow(placement.winId);
+            }}
+          />
+        </Suspense>
+      );
+    }
+    // secondary_editor
+    const targetRepId = cfg.targetReportId || activeReport.id;
+    const targetSec: SectionId = cfg.targetSection || (activeSection === 'sec02' ? 'sec03' : 'sec02');
+    return (
+      <SecondaryEditorPane
+        reports={reports}
+        activeReportId={activeReport.id}
+        targetReportId={targetRepId}
+        targetSection={targetSec}
+        metadata={metadata}
+        directory={directory}
+        isFloating={placement.mode === 'float'}
+        dockSide={placement.mode === 'dock' ? placement.slot : undefined}
+        onChangeTargetReport={(nextId) => {
+          if (placement.mode === 'dock') mt.updateDockConfig(placement.slot, { targetReportId: nextId });
+          else mt.updateFloatingWindow(placement.winId, { targetReportId: nextId });
+        }}
+        onChangeTargetSection={(nextSec) => {
+          if (placement.mode === 'dock') mt.updateDockConfig(placement.slot, { targetSection: nextSec });
+          else mt.updateFloatingWindow(placement.winId, { targetSection: nextSec });
+        }}
+        onUpdateTargetReport={updateReportById}
+        onSwapWithPrimary={() => {
+          const prevPrimaryId = activeReport.id;
+          const prevPrimarySec = activeSection;
+          const targetRep = reports.find((r) => r.id === targetRepId);
+          if (targetRep && targetRep.id !== prevPrimaryId) {
+            void handleSwitchReport(targetRep);
+          }
+          selectSection(targetSec);
+          if (placement.mode === 'dock') {
+            mt.updateDockConfig(placement.slot, {
+              targetReportId: prevPrimaryId,
+              targetSection: prevPrimarySec,
+            });
+          } else {
+            mt.updateFloatingWindow(placement.winId, {
+              targetReportId: prevPrimaryId,
+              targetSection: prevPrimarySec,
+            });
+          }
+          notify('Swapped primary & split panes.');
+        }}
+        onPopOut={placement.mode === 'dock' ? () => mt.popOutDock(placement.slot) : undefined}
+        onFlipDockSide={
+          placement.mode === 'dock'
+            ? () => mt.moveDock(placement.slot, placement.slot === 'right' ? 'left' : 'right')
+            : undefined
+        }
+        onClose={placement.mode === 'dock' ? () => mt.setDock(placement.slot, null) : undefined}
+        onOpenDirectory={() => setShowDirectoryModal(true)}
+        onNotify={notify}
+      />
+    );
+  };
+
+  // Compute safe, non-crushing proportional docked widths on desktop
+  const splitLayout = computeSafeHorizontalSplits({
+    workspaceWidth:
+      mt.wsSize.width - (!isMobile && !isZenActive && sidebarOpen && window.innerWidth > 860 ? (window.innerWidth <= 1120 ? 214 : 244) : 0),
+    hasLeft: !isMobile && !isZenActive && appMode === 'data' && Boolean(mt.state.leftDock),
+    hasRight: !isMobile && !isZenActive && appMode === 'data' && Boolean(mt.state.rightDock),
+    leftRatio: mt.state.leftRatio,
+    rightRatio: mt.state.rightRatio,
+  });
+  const showBottomDock =
+    !isMobile &&
+    !isZenActive &&
+    appMode === 'data' &&
+    Boolean(mt.state.bottomDock) &&
+    mt.wsSize.height >= 440;
+  const bottomDockPx = showBottomDock
+    ? Math.max(185, Math.min(mt.wsSize.height - 230, Math.round(mt.wsSize.height * mt.state.bottomRatio)))
+    : 0;
+  const hasSplitActive =
+    mt.state.leftDock?.kind === 'secondary_editor' ||
+    mt.state.rightDock?.kind === 'secondary_editor' ||
+    mt.state.bottomDock?.kind === 'secondary_editor' ||
+    mt.state.floatingWindows.some((w) => w.kind === 'secondary_editor' && !w.minimized);
+  const hasScratchpadOpen =
+    mt.state.leftDock?.kind === 'scratchpad' ||
+    mt.state.rightDock?.kind === 'scratchpad' ||
+    mt.state.bottomDock?.kind === 'scratchpad' ||
+    mt.state.floatingWindows.some((w) => w.kind === 'scratchpad' && !w.minimized);
+  const minimizedFloating = mt.state.floatingWindows.filter((w) => w.minimized);
+  const stashedDocks: Array<{ slot: DockSlot; cfg: DockedPaneConfig }> = [];
+  if (!isMobile && !isZenActive && appMode === 'data') {
+    if (mt.state.leftDock && !splitLayout.showLeft) stashedDocks.push({ slot: 'left', cfg: mt.state.leftDock });
+    if (mt.state.rightDock && !splitLayout.showRight) stashedDocks.push({ slot: 'right', cfg: mt.state.rightDock });
+  }
+  const topFloatingZ = mt.state.floatingWindows.reduce((m, w) => (w.minimized ? m : Math.max(m, w.zIndex)), 0);
+  const snapGhost = mt.snapPreview ? getSnapZonePreviewRect(mt.snapPreview, mt.wsSize.width, mt.wsSize.height) : null;
 
   return (
     <>
@@ -1820,9 +2097,12 @@ export const App: React.FC = () => {
               {!focusMode && (
                 <button
                   type="button"
-                  className={`btn btn-sm btn-icon ${previewOpen ? '' : 'btn-primary'}`}
-                  onClick={() => setPreviewOpen((p) => !p)}
-                  title={previewOpen ? 'Hide viewer pane (Alt + R)' : 'Show viewer pane (Alt + R)'}
+                  className={`btn btn-sm btn-icon ${mt.state.rightDock ? '' : 'btn-primary'}`}
+                  onClick={() => {
+                    if (mt.state.rightDock) mt.setDock('right', null);
+                    else mt.setDock('right', { kind: 'preview' });
+                  }}
+                  title={mt.state.rightDock ? 'Hide right split pane (Alt + R)' : 'Show Live Preview pane (Alt + R)'}
                 >
                   <PanelRight size={15} />
                 </button>
@@ -2037,8 +2317,69 @@ export const App: React.FC = () => {
       </header>
       )}
 
+      {/* MULTI-REPORT TABS & MULTITASKING WORKSPACE STRIP (Desktop & Large Tablets) */}
+      {!isMobile && !isZenActive && (
+        <WorkspaceTabBar
+          reports={reports}
+          openTabIds={mt.state.openTabIds}
+          activeReportId={activeReport.id}
+          hasSplitActive={hasSplitActive}
+          hasScratchpadOpen={hasScratchpadOpen}
+          floatingWindows={mt.state.floatingWindows}
+          workspaceRef={mt.workspaceRef}
+          onSelectTab={(repId) => {
+            const target = reports.find((r) => r.id === repId);
+            if (target && target.id !== activeReport.id) void handleSwitchReport(target);
+          }}
+          onCloseTab={(repId) => {
+            if (repId === activeReport.id) {
+              const otherId = mt.state.openTabIds.find((id) => id !== repId);
+              const other = reports.find((r) => r.id === otherId);
+              if (other) void handleSwitchReport(other);
+            }
+            mt.closeReportTab(repId);
+          }}
+          onOpenReportInTab={(repId) => {
+            mt.openReportTab(repId);
+            const target = reports.find((r) => r.id === repId);
+            if (target) void handleSwitchReport(target);
+          }}
+          onCreateBlankReport={() => void handleCreateReport()}
+          onToggleSplitEditor={() => {
+            setAppMode('data');
+            mt.toggleSplitEditor();
+          }}
+          onToggleScratchpad={() => mt.toggleScratchpad()}
+          onOpenWindow={(kind, repId) => {
+            if (kind === 'ai') setShowAiDrawer(false);
+            mt.openFloatingWindow(kind, { targetReportId: repId });
+          }}
+          onApplyPreset={(preset) => {
+            setAppMode('data');
+            if (preset === 'triple_ai') setShowAiDrawer(false);
+            mt.applyPreset(preset);
+            notify(`Switched workspace layout.`);
+          }}
+          onTileWindows={() => {
+            mt.tileAllFloating();
+            notify('Tiled open floating windows.');
+          }}
+          onResetLayout={() => {
+            mt.resetLayout();
+            notify('Reset workspace layout to Classic Studio.');
+          }}
+          onTabDragSnapHover={mt.setSnapPreview}
+          onDropReportTabToSnap={(repId, zone) => {
+            setAppMode('data');
+            mt.dropReportTabToSnap(repId, zone);
+            const rep = reports.find((r) => r.id === repId);
+            notify(`Opened "${rep?.projectName || rep?.title || 'Report'}" side-by-side.`);
+          }}
+        />
+      )}
+
       {/* MAIN WORKSPACE */}
-      <div className="workspace">
+      <div className="workspace" ref={mt.setWorkspaceRef}>
         {/* LEFT NAVIGATION (desktop & tablet only; phones use MobileSectionStrip + Section Bottom Sheet) */}
         {!isMobile && !isZenActive && sidebarOpen && (() => {
           const openSubCount = Object.values(expandedSections).filter(Boolean).length;
@@ -2162,7 +2503,7 @@ export const App: React.FC = () => {
         })()}
 
         {isMobile && mobileTab === 'ai' ? (
-          <div className="mobile-tab-pane">{renderAiCopilot(true)}</div>
+          <div className="mobile-tab-pane">{renderAiCopilot({ asMobileTab: true })}</div>
         ) : isMobile && mobileTab === 'preview' ? (
           <div className="mobile-tab-pane">
             <Suspense fallback={<WorkspaceLoader label="Loading document viewer..." compact />}>
@@ -2289,9 +2630,35 @@ export const App: React.FC = () => {
           </div>
           </Suspense>
         ) : (
-          <>
-            {/* CENTER DATA ENTRY FORM */}
-            <main className="editor-pane" data-tour="editor-pane">
+          <div className="workspace-main-col">
+            <div className="workspace-split-row">
+              {/* LEFT DOCKED SPLIT PANE */}
+              {splitLayout.showLeft && mt.state.leftDock && (
+                <>
+                  <DockedPaneFrame
+                    slot="left"
+                    title={WINDOW_META[mt.state.leftDock.kind].label}
+                    icon={getWindowIcon(mt.state.leftDock.kind)}
+                    workspaceRef={mt.workspaceRef}
+                    style={{ width: splitLayout.leftPx }}
+                    hideHeader={mt.state.leftDock.kind === 'secondary_editor'}
+                    onMoveDock={mt.moveDock}
+                    onPopOut={mt.popOutDock}
+                    onClose={(s) => mt.setDock(s, null)}
+                    onSnapHover={mt.setSnapPreview}
+                  >
+                    {renderMultitaskContent(mt.state.leftDock, { mode: 'dock', slot: 'left' })}
+                  </DockedPaneFrame>
+                  <div
+                    className={`splitter ${draggingSplit ? 'dragging' : ''}`}
+                    onPointerDown={(e) => startDockSplitter(e, 'left')}
+                    title="Drag to resize left split pane"
+                  />
+                </>
+              )}
+
+              {/* CENTER PRIMARY DATA ENTRY FORM */}
+              <main className="editor-pane" data-tour="editor-pane">
               {syncConflict && (
                 <div className="conflict-banner" role="alert">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
@@ -2423,33 +2790,141 @@ export const App: React.FC = () => {
               </div>
             </main>
 
-            {!isMobile && !isZenActive && previewOpen && (
+            {/* RIGHT DOCKED SPLIT PANE */}
+            {splitLayout.showRight && mt.state.rightDock && (
               <>
-                {/* RESIZABLE SPLITTER */}
                 <div
                   className={`splitter ${draggingSplit ? 'dragging' : ''}`}
-                  onPointerDown={startSplitResize}
-                  title="Drag to resize preview"
+                  onPointerDown={(e) => startDockSplitter(e, 'right')}
+                  title="Drag to resize right split pane"
                 />
-
-                {/* RIGHT PREVIEW PANE (lazy-loaded & receives deferredReport so typing stays 0ms-lag) */}
-                <Suspense
-                  fallback={
-                    <aside className="preview-pane" style={{ width: previewWidth, justifyContent: 'center' }}>
-                      <WorkspaceLoader label="Loading live viewer..." compact />
-                    </aside>
-                  }
+                <DockedPaneFrame
+                  slot="right"
+                  title={WINDOW_META[mt.state.rightDock.kind].label}
+                  icon={getWindowIcon(mt.state.rightDock.kind)}
+                  workspaceRef={mt.workspaceRef}
+                  style={{ width: splitLayout.rightPx }}
+                  hideHeader={mt.state.rightDock.kind === 'secondary_editor'}
+                  onMoveDock={mt.moveDock}
+                  onPopOut={mt.popOutDock}
+                  onClose={(s) => mt.setDock(s, null)}
+                  onSnapHover={mt.setSnapPreview}
                 >
-                  <PreviewPane
-                    report={renderReport}
-                    metadata={metadata}
-                    activeSection={activeSection}
-                    widthPx={previewWidth}
-                  />
-                </Suspense>
+                  {renderMultitaskContent(mt.state.rightDock, { mode: 'dock', slot: 'right' })}
+                </DockedPaneFrame>
               </>
             )}
-          </>
+            </div>
+
+            {/* BOTTOM DOCKED TRAY PANE */}
+            {showBottomDock && mt.state.bottomDock && (
+              <>
+                <div
+                  className={`splitter-h ${draggingSplit ? 'dragging' : ''}`}
+                  onPointerDown={(e) => startDockSplitter(e, 'bottom')}
+                  title="Drag to resize bottom tray"
+                />
+                <DockedPaneFrame
+                  slot="bottom"
+                  title={WINDOW_META[mt.state.bottomDock.kind].label}
+                  icon={getWindowIcon(mt.state.bottomDock.kind)}
+                  workspaceRef={mt.workspaceRef}
+                  style={{ height: bottomDockPx }}
+                  hideHeader={mt.state.bottomDock.kind === 'secondary_editor'}
+                  onMoveDock={mt.moveDock}
+                  onPopOut={mt.popOutDock}
+                  onClose={(s) => mt.setDock(s, null)}
+                  onSnapHover={mt.setSnapPreview}
+                >
+                  {renderMultitaskContent(mt.state.bottomDock, { mode: 'dock', slot: 'bottom' })}
+                </DockedPaneFrame>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* FLOATING DRAGGABLE & 8-WAY RESIZABLE WINDOWS (Desktop & Large Tablets) */}
+        {!isMobile &&
+          mt.state.floatingWindows.map((win) => (
+            <FloatingWindow
+              key={win.id}
+              win={win}
+              icon={getWindowIcon(win.kind)}
+              workspaceRef={mt.workspaceRef}
+              isActive={!win.minimized && win.zIndex === topFloatingZ}
+              onFocus={mt.focusWindow}
+              onUpdate={mt.updateFloatingWindow}
+              onDock={mt.dockFloatingWindow}
+              onSnapApply={mt.applySnapToWindow}
+              onSnapHover={mt.setSnapPreview}
+              onToggleMaximize={mt.toggleMaximizeWindow}
+              onMinimize={mt.minimizeWindow}
+              onClose={mt.closeFloatingWindow}
+            >
+              {renderMultitaskContent(
+                {
+                  kind: win.kind,
+                  targetReportId: win.targetReportId,
+                  targetSection: win.targetSection,
+                },
+                { mode: 'float', winId: win.id }
+              )}
+            </FloatingWindow>
+          ))}
+
+        {/* DRAG-TO-EDGE SNAP ASSIST GHOST OVERLAY */}
+        {!isMobile && snapGhost && (
+          <div
+            className="snap-zone-overlay"
+            style={{
+              left: snapGhost.left,
+              top: snapGhost.top,
+              width: snapGhost.width,
+              height: snapGhost.height,
+            }}
+          >
+            <span className="snap-zone-pill">{snapGhost.label}</span>
+          </div>
+        )}
+
+        {/* MINIMIZED FLOATING WINDOWS & AUTO-STASHED DOCKS BAR */}
+        {!isMobile && (minimizedFloating.length > 0 || stashedDocks.length > 0) && (
+          <div className="workspace-min-dock" role="region" aria-label="Minimized windows">
+            {stashedDocks.map(({ slot, cfg }) => (
+              <button
+                key={`stash-${slot}`}
+                type="button"
+                className="min-dock-pill"
+                onClick={() => mt.popOutDock(slot)}
+                title={`Viewport is tight — click to pop open ${WINDOW_META[cfg.kind].label} as a floating window`}
+              >
+                {getWindowIcon(cfg.kind)}
+                <span>{WINDOW_META[cfg.kind].shortLabel}</span>
+                <ExternalLink size={11} style={{ opacity: 0.65 }} />
+              </button>
+            ))}
+            {minimizedFloating.map((w) => (
+              <div key={w.id} className="min-dock-pill-wrap">
+                <button
+                  type="button"
+                  className="min-dock-pill"
+                  onClick={() => mt.focusWindow(w.id)}
+                  title={`Restore ${w.title}`}
+                >
+                  {getWindowIcon(w.kind)}
+                  <span>{WINDOW_META[w.kind].shortLabel}</span>
+                </button>
+                <button
+                  type="button"
+                  className="min-dock-x"
+                  onClick={() => mt.closeFloatingWindow(w.id)}
+                  title="Close window"
+                >
+                  <X size={11} />
+                </button>
+              </div>
+            ))}
+          </div>
         )}
       </div>
 
@@ -2671,7 +3146,40 @@ export const App: React.FC = () => {
         </Suspense>
       )}
 
-      {!isMobile && showAiDrawer && renderAiCopilot(false)}
+      {!isMobile &&
+        showAiDrawer &&
+        renderAiCopilot({
+          headerExtra: (
+            <button
+              type="button"
+              className="btn btn-sm btn-icon"
+              onClick={() => {
+                setShowAiDrawer(false);
+                mt.openFloatingWindow('ai');
+              }}
+              title="Pop out into a draggable & snap-dockable floating window"
+            >
+              <ExternalLink size={13} />
+            </button>
+          ),
+        })}
+
+      {/* MOBILE SCRATCHPAD SHEET */}
+      {isMobile && showMobileScratchpad && (
+        <div className="modal-backdrop" onClick={() => setShowMobileScratchpad(false)}>
+          <div className="modal-card" style={{ height: '78dvh' }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <strong>Scratchpad &amp; WhatsApp Notes</strong>
+              <button type="button" className="btn btn-sm" onClick={() => setShowMobileScratchpad(false)}>
+                Close
+              </button>
+            </div>
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }}>
+              <ScratchpadPanel onSendToAi={handleSendScratchpadToAi} onNotify={notify} />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MOBILE BOTTOM NAVIGATION & SHEETS */}
       {isMobile && (
@@ -2731,6 +3239,7 @@ export const App: React.FC = () => {
               theme={preference}
               onSetTheme={setPreference}
               onOpenDirectory={() => setShowDirectoryModal(true)}
+              onOpenScratchpad={() => setShowMobileScratchpad(true)}
               onToggleInspector={() => setInspectorOpen((o) => !o)}
               onOpenGuide={() => setShowHelpModal(true)}
               onSyncCloud={() => void loadWorkspaceData('cloud', true)}

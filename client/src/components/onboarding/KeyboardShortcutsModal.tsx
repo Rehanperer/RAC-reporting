@@ -48,6 +48,15 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     ],
   },
   {
+    title: 'Multitasking & Windows',
+    items: [
+      { keys: 'Alt + S', label: 'Toggle Dual Split Report / Section View' },
+      { keys: 'Alt + N', label: 'Toggle Floating Scratchpad & Notes' },
+      { keys: 'Alt + W', label: 'Auto-Tile all floating windows' },
+      { keys: 'Alt + [ / ]', label: 'Snap active floating window Left / Right' },
+    ],
+  },
+  {
     title: 'Design Mode Canvas',
     items: [
       { keys: '⌘/Ctrl + Z', label: 'Undo layout or style change' },

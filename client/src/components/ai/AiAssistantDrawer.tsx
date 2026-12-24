@@ -45,6 +45,11 @@ interface UiMessage {
 interface AiAssistantDrawerProps {
   open: boolean;
   isMobileTab?: boolean;
+  embedded?: boolean;
+  hideHeader?: boolean;
+  headerExtra?: React.ReactNode;
+  queuedPrompt?: string | null;
+  onQueuedPromptConsumed?: () => void;
   onClose: () => void;
   activeReport: ReportData;
   reports: ReportData[];
@@ -247,6 +252,11 @@ const MarkdownReply: React.FC<{ content: string }> = ({ content }) => {
 export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
   open,
   isMobileTab = false,
+  embedded = false,
+  hideHeader = false,
+  headerExtra,
+  queuedPrompt,
+  onQueuedPromptConsumed,
   onClose,
   activeReport,
   reports,
@@ -270,10 +280,18 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    if (open && !isMobileTab) {
+    if (open && !isMobileTab && !embedded) {
       window.setTimeout(() => inputRef.current?.focus(), 80);
     }
-  }, [open, isMobileTab]);
+  }, [open, isMobileTab, embedded]);
+
+  useEffect(() => {
+    if (open && queuedPrompt) {
+      setInput(queuedPrompt);
+      onQueuedPromptConsumed?.();
+      window.setTimeout(() => inputRef.current?.focus(), 60);
+    }
+  }, [open, queuedPrompt, onQueuedPromptConsumed]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -420,8 +438,13 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
   const activeStyleSpec = WRITING_STYLES.find((s) => s.id === writingStyle) ?? WRITING_STYLES[0];
 
   return (
-    <aside className={`ai-drawer${isMobileTab ? ' mobile-tab-mode' : ''}`} role="complementary" aria-label="Rotaract AI Copilot">
-      {/* Header */}
+    <aside
+      className={`ai-drawer${isMobileTab || embedded ? ' mobile-tab-mode' : ''}`}
+      role="complementary"
+      aria-label="Rotaract AI Copilot"
+    >
+      {/* Header (omitted when inside a FloatingWindow that provides its own title bar) */}
+      {!hideHeader && (
       <div className="ai-drawer-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
           <span className="ai-sparkle-badge">
@@ -438,6 +461,7 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          {headerExtra}
           {messages.length > 0 && (
             <button
               type="button"
@@ -459,6 +483,7 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
           </button>
         </div>
       </div>
+      )}
 
       {/* Writing Style Selector Bar */}
       <div className="ai-style-bar">

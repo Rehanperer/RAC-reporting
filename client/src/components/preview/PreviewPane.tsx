@@ -27,6 +27,7 @@ interface PreviewPaneProps {
   widthPx?: number;
   initialMode?: PreviewMode;
   allowExpand?: boolean;
+  toolbarExtra?: React.ReactNode;
 }
 
 type PreviewMode = 'live' | 'accurate';
@@ -57,6 +58,7 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
   widthPx,
   initialMode = 'live',
   allowExpand = true,
+  toolbarExtra,
 }) => {
   const [mode, setMode] = useState<PreviewMode>(initialMode);
   const [zoom, setZoom] = useState<number>(0.68);
@@ -539,6 +541,7 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
               {expandedModal ? <Minimize2 size={13.5} /> : <Maximize2 size={13.5} />}
             </button>
           )}
+          {!expandedModal && toolbarExtra}
         </div>
       </div>
 

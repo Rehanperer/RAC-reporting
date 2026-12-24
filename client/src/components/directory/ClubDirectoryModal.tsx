@@ -10,6 +10,7 @@ import type {
 interface ClubDirectoryModalProps {
   directory: ClubDirectory;
   currentReport: ReportData;
+  embedded?: boolean;
   onSaveDirectory: (next: ClubDirectory) => void;
   onClose: () => void;
   onNotify: (msg: string) => void;
@@ -24,6 +25,7 @@ function uid(prefix: string): string {
 export const ClubDirectoryModal: React.FC<ClubDirectoryModalProps> = ({
   directory,
   currentReport,
+  embedded = false,
   onSaveDirectory,
   onClose,
   onNotify,
@@ -189,29 +191,28 @@ export const ClubDirectoryModal: React.FC<ClubDirectoryModalProps> = ({
     );
   };
 
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="modal-card"
-        style={{ maxWidth: 660 }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modal-header">
-          <div>
-            <strong>Club Directory & Frequent Partners</strong>
-            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
-              Auto-updates from your reports and stays private in your browser.
-            </div>
+  const content = (
+    <div
+      className={embedded ? 'embedded-panel-card' : 'modal-card'}
+      style={embedded ? undefined : { maxWidth: 660 }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="modal-header">
+        <div>
+          <strong>Club Directory &amp; Frequent Partners</strong>
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+            Auto-updates from your reports and stays synced with your workspace.
           </div>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={harvestFromCurrentReport}
-            title="Copy all members, clubs, and partners from the active report into your directory"
-          >
-            <Download size={13} /> Save from Current Report
-          </button>
         </div>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={harvestFromCurrentReport}
+          title="Copy all members, clubs, and partners from the active report into your directory"
+        >
+          <Download size={13} /> Save from Current Report
+        </button>
+      </div>
 
         <div style={{ padding: '10px 18px 0', borderBottom: '1px solid var(--border)', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           <button
@@ -459,12 +460,21 @@ export const ClubDirectoryModal: React.FC<ClubDirectoryModalProps> = ({
           )}
         </div>
 
-        <div className="modal-footer">
-          <button type="button" className="btn btn-primary" onClick={onClose}>
-            Done
-          </button>
-        </div>
-      </div>
+        {!embedded && (
+          <div className="modal-footer">
+            <button type="button" className="btn btn-primary" onClick={onClose}>
+              Done
+            </button>
+          </div>
+        )}
+    </div>
+  );
+
+  if (embedded) return content;
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      {content}
     </div>
   );
 };

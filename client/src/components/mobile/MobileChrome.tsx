@@ -29,6 +29,7 @@ import {
   X,
   List,
   Sliders,
+  StickyNote,
 } from 'lucide-react';
 import type { AuditSummary } from '../../../../shared/types';
 import type { SectionId } from '../form/FormSections';
@@ -564,6 +565,7 @@ export const MobileMoreSheet: React.FC<{
   theme: ThemePreference;
   onSetTheme: (pref: ThemePreference) => void;
   onOpenDirectory: () => void;
+  onOpenScratchpad: () => void;
   onToggleInspector: () => void;
   onOpenGuide: () => void;
   onSyncCloud: () => void;
@@ -577,6 +579,7 @@ export const MobileMoreSheet: React.FC<{
   theme,
   onSetTheme,
   onOpenDirectory,
+  onOpenScratchpad,
   onToggleInspector,
   onOpenGuide,
   onSyncCloud,
@@ -620,6 +623,21 @@ export const MobileMoreSheet: React.FC<{
           </div>
         </button>
       )}
+
+      <button
+        type="button"
+        className="mobile-action-row"
+        onClick={() => {
+          onClose();
+          onOpenScratchpad();
+        }}
+      >
+        <StickyNote size={17} style={{ color: 'var(--warning)' }} />
+        <div className="menu-item-stack">
+          <span>Scratchpad &amp; WhatsApp Notes</span>
+          <small>Paste rough notes or send them straight to AI Copilot</small>
+        </div>
+      </button>
 
       <button
         type="button"
