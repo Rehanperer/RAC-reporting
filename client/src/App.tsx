@@ -20,7 +20,6 @@ import {
   Minimize2,
   ChevronLeft,
   ChevronRight,
-  ChevronDown,
   ShieldCheck,
   PanelLeft,
   PanelRight,
@@ -212,12 +211,7 @@ export const App: React.FC = () => {
   const [savedTemplates, setSavedTemplates] = useState<SavedTemplatePreset[]>([]);
   const [directory, setDirectory] = useState<ClubDirectory>(createDefaultClubDirectory);
   const [activeSection, setActiveSection] = useState<SectionId>('cover');
-  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
-    sec02: true,
-    sec03: true,
-    sec04: true,
-    sec05: true,
-  });
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
   const [highlightedSubSection, setHighlightedSubSection] = useState<string | null>(null);
   const [appMode, setAppMode] = useState<'data' | 'design'>('data');
   const [focusMode, setFocusMode] = useState(false);
@@ -488,24 +482,32 @@ export const App: React.FC = () => {
     [handleSessionExpired, notify]
   );
 
-  const navigateToSubSection = useCallback((secId: SectionId, subId?: string) => {
+  const selectSection = useCallback((secId: SectionId) => {
     setActiveSection(secId);
     setDesignActivePage(secId as Exclude<DesignPageKey, 'header'>);
-    setExpandedSections((prev) => ({ ...prev, [secId]: true }));
-    if (subId) {
-      setHighlightedSubSection(subId);
-      window.setTimeout(() => {
-        const container = editorScrollRef.current;
-        const target = container?.querySelector(`[data-subsection="${subId}"]`);
-        if (target) {
-          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
-      }, 60);
-      window.setTimeout(() => {
-        setHighlightedSubSection((cur) => (cur === subId ? null : cur));
-      }, 2200);
-    }
+    const sec = SECTIONS.find((s) => s.id === secId);
+    setExpandedSections(sec?.subItems?.length ? { [secId]: true } : {});
   }, []);
+
+  const navigateToSubSection = useCallback(
+    (secId: SectionId, subId?: string) => {
+      selectSection(secId);
+      if (subId) {
+        setHighlightedSubSection(subId);
+        window.setTimeout(() => {
+          const container = editorScrollRef.current;
+          const target = container?.querySelector(`[data-subsection="${subId}"]`);
+          if (target) {
+            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+        }, 60);
+        window.setTimeout(() => {
+          setHighlightedSubSection((cur) => (cur === subId ? null : cur));
+        }, 2200);
+      }
+    },
+    [selectSection]
+  );
 
   const updateActiveReport = useCallback(
     (updater: (prev: ReportData) => ReportData) => {
@@ -794,11 +796,7 @@ export const App: React.FC = () => {
           const targetSec = SECTIONS[idx];
           if (targetSec) {
             e.preventDefault();
-            setActiveSection(targetSec.id);
-            setDesignActivePage(targetSec.id as Exclude<DesignPageKey, 'header'>);
-            if (targetSec.subItems?.length) {
-              setExpandedSections((prev) => ({ ...prev, [targetSec.id]: true }));
-            }
+            selectSection(targetSec.id);
           }
           return;
         }
@@ -811,8 +809,7 @@ export const App: React.FC = () => {
               : Math.max(0, curIdx - 1);
           const targetSec = SECTIONS[nextIdx];
           if (targetSec) {
-            setActiveSection(targetSec.id);
-            setDesignActivePage(targetSec.id as Exclude<DesignPageKey, 'header'>);
+            selectSection(targetSec.id);
           }
           return;
         }
@@ -993,6 +990,7 @@ export const App: React.FC = () => {
     loadWorkspaceData,
     notify,
     persistReport,
+    selectSection,
     session?.authenticated,
     showAccurateModal,
     showDirectoryModal,
@@ -1078,24 +1076,25 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  const applyTourStep = useCallback((idx: number) => {
-    const safeIdx = Math.max(0, Math.min(TOUR_STEPS.length - 1, idx));
-    const step = TOUR_STEPS[safeIdx];
-    const prep = step.prepare;
-    if (prep) {
-      if (prep.appMode) setAppMode(prep.appMode);
-      if (prep.focusMode !== undefined) setFocusMode(prep.focusMode);
-      if (prep.section) {
-        setActiveSection(prep.section);
-        setDesignActivePage(prep.section as Exclude<DesignPageKey, 'header'>);
-        setExpandedSections((prev) => ({ ...prev, [prep.section!]: true }));
+  const applyTourStep = useCallback(
+    (idx: number) => {
+      const safeIdx = Math.max(0, Math.min(TOUR_STEPS.length - 1, idx));
+      const step = TOUR_STEPS[safeIdx];
+      const prep = step.prepare;
+      if (prep) {
+        if (prep.appMode) setAppMode(prep.appMode);
+        if (prep.focusMode !== undefined) setFocusMode(prep.focusMode);
+        if (prep.section) {
+          selectSection(prep.section);
+        }
+        if (prep.needSidebar && window.innerWidth > 720) setSidebarOpen(true);
+        if (prep.needPreview && window.innerWidth > 720) setPreviewOpen(true);
+        if (prep.needInspector && window.innerWidth > 960) setInspectorOpen(true);
       }
-      if (prep.needSidebar && window.innerWidth > 720) setSidebarOpen(true);
-      if (prep.needPreview && window.innerWidth > 720) setPreviewOpen(true);
-      if (prep.needInspector && window.innerWidth > 960) setInspectorOpen(true);
-    }
-    setTourStep(safeIdx);
-  }, []);
+      setTourStep(safeIdx);
+    },
+    [selectSection]
+  );
 
   const startTourAt = useCallback(
     (idx = 0) => {
@@ -1593,16 +1592,38 @@ export const App: React.FC = () => {
       {/* MAIN WORKSPACE */}
       <div className="workspace">
         {/* LEFT NAVIGATION (hidden in Focus / Zen mode or collapsed) */}
-        {!isZenActive && sidebarOpen && (
+        {!isZenActive && sidebarOpen && (() => {
+          const openSubCount = Object.values(expandedSections).filter(Boolean).length;
+          return (
           <nav className="sidebar" data-tour="sidebar-nav">
             <div className="sidebar-scroll">
-              <div className="sidebar-section-label">Report Sections</div>
+              <div className="sidebar-section-label sidebar-section-header">
+                <span>Report Sections</span>
+                <button
+                  type="button"
+                  className="sidebar-header-action"
+                  onClick={() => {
+                    if (openSubCount > 0) {
+                      setExpandedSections({});
+                    } else {
+                      const allOpen: Record<string, boolean> = {};
+                      SECTIONS.forEach((s) => {
+                        if (s.subItems?.length) allOpen[s.id] = true;
+                      });
+                      setExpandedSections(allOpen);
+                    }
+                  }}
+                  title={openSubCount > 0 ? 'Collapse open sub-sections' : 'Expand all sub-sections'}
+                >
+                  {openSubCount > 0 ? 'Collapse' : 'Expand all'}
+                </button>
+              </div>
               {SECTIONS.map((sec) => {
                 const secIssues = audit.issues.filter(
                   (i) => i.sectionId === sec.id && (i.severity === 'mandatory' || i.severity === 'warning')
                 );
                 const hasSub = Boolean(sec.subItems && sec.subItems.length > 0);
-                const isExpanded = hasSub && (expandedSections[sec.id] ?? activeSection === sec.id);
+                const isExpanded = hasSub && Boolean(expandedSections[sec.id]);
 
                 return (
                   <div key={sec.id} className="nav-group">
@@ -1613,11 +1634,11 @@ export const App: React.FC = () => {
                           className="nav-chevron"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setExpandedSections((prev) => ({ ...prev, [sec.id]: !isExpanded }));
+                            setExpandedSections(isExpanded ? {} : { [sec.id]: true });
                           }}
                           title={isExpanded ? 'Collapse sub-sections' : 'Expand sub-sections'}
                         >
-                          {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                          <ChevronRight size={13} className={`nav-chevron-icon${isExpanded ? ' open' : ''}`} />
                         </button>
                       ) : (
                         <span className="nav-chevron-spacer" />
@@ -1626,11 +1647,7 @@ export const App: React.FC = () => {
                         type="button"
                         className="nav-item-main"
                         onClick={() => {
-                          setActiveSection(sec.id);
-                          setDesignActivePage(sec.id as Exclude<DesignPageKey, 'header'>);
-                          if (hasSub) {
-                            setExpandedSections((prev) => ({ ...prev, [sec.id]: true }));
-                          }
+                          selectSection(sec.id);
                           if (window.innerWidth <= 860) {
                             setSidebarOpen(false);
                           }
@@ -1645,60 +1662,53 @@ export const App: React.FC = () => {
                       </button>
                     </div>
 
-                    {isExpanded && sec.subItems && (
-                      <div className="nav-sub-list">
-                        {sec.subItems.map((sub) => {
-                          const subWarn = secIssues.some((i) => i.subSectionId === sub.id);
-                          return (
-                            <button
-                              key={sub.id}
-                              type="button"
-                              className={`nav-sub-item ${highlightedSubSection === sub.id ? 'active' : ''}`}
-                              onClick={() => {
-                                navigateToSubSection(sec.id, sub.id);
-                                if (window.innerWidth <= 860) setSidebarOpen(false);
-                              }}
-                            >
-                              <span>{sub.label}</span>
-                              {subWarn && <span className="nav-sub-dot" title="Needs attention" />}
-                            </button>
-                          );
-                        })}
+                    {hasSub && sec.subItems && (
+                      <div className={`nav-sub-collapse${isExpanded ? ' open' : ''}`} aria-hidden={!isExpanded}>
+                        <div className="nav-sub-collapse-inner">
+                          <div className="nav-sub-list">
+                            {sec.subItems.map((sub) => {
+                              const subWarn = secIssues.some((i) => i.subSectionId === sub.id);
+                              return (
+                                <button
+                                  key={sub.id}
+                                  type="button"
+                                  tabIndex={isExpanded ? 0 : -1}
+                                  className={`nav-sub-item ${highlightedSubSection === sub.id ? 'active' : ''}`}
+                                  onClick={() => {
+                                    navigateToSubSection(sec.id, sub.id);
+                                    if (window.innerWidth <= 860) setSidebarOpen(false);
+                                  }}
+                                >
+                                  <span>{sub.label}</span>
+                                  {subWarn && <span className="nav-sub-dot" title="Needs attention" />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                       </div>
                     )}
                   </div>
                 );
               })}
-
-              <div className="sidebar-section-label" style={{ marginTop: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>Shortcuts</span>
-                <button
-                  type="button"
-                  onClick={() => setShowShortcutsModal(true)}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    color: 'var(--accent)',
-                    fontSize: 10.5,
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    padding: 0,
-                  }}
-                >
-                  View all (?)
-                </button>
-              </div>
-              <div style={{ padding: '0 10px', fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.75 }}>
-                <div><code>⌘/Ctrl + S</code> Save / Sync</div>
-                <div><code>⌘/Ctrl + K</code> Switch reports</div>
-                <div><code>⌘/Ctrl + E</code> Export DOCX</div>
-                <div><code>Alt + 0–9</code> Jump sections</div>
-                <div><code>Alt + D</code> Design Mode</div>
-                <div><code>⌘/Ctrl + /</code> All shortcuts</div>
-              </div>
+            </div>
+            <div className="sidebar-footer">
+              <button
+                type="button"
+                className="sidebar-shortcuts-btn"
+                onClick={() => setShowShortcutsModal(true)}
+                title="View all keyboard shortcuts (Cmd/Ctrl + / or ?)"
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                  <Keyboard size={14} />
+                  <span>Shortcuts</span>
+                </span>
+                <kbd className="shortcut-kbd">⌘/</kbd>
+              </button>
             </div>
           </nav>
-        )}
+          );
+        })()}
 
         {appMode === 'design' ? (
           /* WORD-LIKE INTERACTIVE DESIGN MODE STUDIO (lazy-loaded) */
@@ -1874,7 +1884,7 @@ export const App: React.FC = () => {
                         type="button"
                         className="btn btn-sm"
                         disabled={activeSecIdx <= 0}
-                        onClick={() => setActiveSection(SECTIONS[activeSecIdx - 1].id)}
+                        onClick={() => selectSection(SECTIONS[activeSecIdx - 1].id)}
                       >
                         <ChevronLeft size={14} /> Previous
                       </button>
@@ -1882,7 +1892,7 @@ export const App: React.FC = () => {
                         className="select"
                         style={{ flex: '1 1 160px', maxWidth: 240, minWidth: 0 }}
                         value={activeSection}
-                        onChange={(e) => setActiveSection(e.target.value as SectionId)}
+                        onChange={(e) => selectSection(e.target.value as SectionId)}
                       >
                         {SECTIONS.map((s) => (
                           <option key={s.id} value={s.id}>
@@ -1894,7 +1904,7 @@ export const App: React.FC = () => {
                         type="button"
                         className="btn btn-sm btn-primary"
                         disabled={activeSecIdx >= SECTIONS.length - 1}
-                        onClick={() => setActiveSection(SECTIONS[activeSecIdx + 1].id)}
+                        onClick={() => selectSection(SECTIONS[activeSecIdx + 1].id)}
                       >
                         Next <ChevronRight size={14} />
                       </button>
