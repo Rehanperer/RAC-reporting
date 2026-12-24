@@ -56,7 +56,7 @@ export const LockControlsBar: React.FC<LockControlsBarProps> = ({
   if (lockInfo) {
     const isFull = lockInfo.scope === 'report';
     return (
-      <div className={`lock-banner ${isFull ? 'full' : 'section'}`}>
+      <div className={`lock-banner ${isFull ? 'full' : 'section'}`} data-tour="lock-controls">
         <div className="lock-banner-icon">
           {isFull ? <ShieldCheck size={15} /> : <Lock size={14} />}
         </div>
@@ -90,7 +90,7 @@ export const LockControlsBar: React.FC<LockControlsBarProps> = ({
   }
 
   return (
-    <div className="lock-controls-row" onClick={(e) => e.stopPropagation()}>
+    <div className="lock-controls-row" data-tour="lock-controls" onClick={(e) => e.stopPropagation()}>
       <div style={{ position: 'relative', display: 'flex', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
         {showFullReportControl && onToggleReportLock && (
           <button

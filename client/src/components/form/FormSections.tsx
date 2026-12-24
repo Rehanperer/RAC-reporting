@@ -752,6 +752,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
               {onOpenBulkImport && (
                 <button
                   type="button"
+                  data-tour="btn-bulk-paste"
                   className="btn btn-sm"
                   onClick={() => onOpenBulkImport('committee')}
                   title="Copy-paste rows from Excel, Google Sheets, or Google Forms"

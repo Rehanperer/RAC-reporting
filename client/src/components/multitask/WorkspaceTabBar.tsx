@@ -266,9 +266,10 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
       </div>
 
       {/* RIGHT: MULTITASKING QUICK CONTROLS */}
-      <div className="multitask-controls">
+      <div className="multitask-controls" data-tour="multitask-controls">
         <button
           type="button"
+          data-tour="btn-cmd-palette"
           className="mt-chip-btn cmd-trigger-chip"
           onClick={onOpenCommandPalette}
           title="Open Global Command Palette — search reports, text, sections, AI & actions (⌘/Ctrl + K)"
@@ -280,6 +281,7 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
 
         <button
           type="button"
+          data-tour="btn-history"
           className="mt-chip-btn"
           onClick={() => onOpenHistory('history')}
           title="Open Version History (Time Machine) & Activity Audit Trail (Alt + H)"

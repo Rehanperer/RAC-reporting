@@ -139,6 +139,7 @@ import {
   InteractiveTourOverlay,
   OnboardingWelcomeModal,
   TOUR_STEPS,
+  type TourTryAction,
 } from './components/onboarding/InteractiveOnboarding';
 import { FormSections, type SectionId } from './components/form/FormSections';
 import type { DesignSelection } from './components/design/selectionTypes';
@@ -1667,7 +1668,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!activeReport || !session?.authenticated) return;
     try {
-      const done = localStorage.getItem('rac_onboarding_v1_done');
+      const done = localStorage.getItem('rac_onboarding_v2_done');
       if (!done) {
         const t = window.setTimeout(() => setShowWelcomeModal(true), 350);
         return () => window.clearTimeout(t);
@@ -1679,7 +1680,7 @@ export const App: React.FC = () => {
 
   const markOnboardingSeen = useCallback(() => {
     try {
-      localStorage.setItem('rac_onboarding_v1_done', '1');
+      localStorage.setItem('rac_onboarding_v2_done', '1');
     } catch {
       // ignore
     }
@@ -1719,8 +1720,37 @@ export const App: React.FC = () => {
     markOnboardingSeen();
     setTourStep(null);
     setAppMode('data');
-    notify('Tour complete! Click "? Guide" anytime to replay or jump to a topic.');
+    notify('Tour complete! Reopen "Interactive Guide" from the ⋯ menu or press ⌘K anytime.');
   }, [markOnboardingSeen, notify]);
+
+  const handleTourTryAction = useCallback(
+    (action: TourTryAction) => {
+      markOnboardingSeen();
+      setTourStep(null);
+      if (action === 'import_docx') {
+        setShowImportDocxModal(true);
+      } else if (action === 'bulk_paste') {
+        setAppMode('data');
+        selectSection('sec03');
+        setBulkImportModal({ open: true, target: 'committee', reportId: activeReportRef.current?.id ?? null });
+      } else if (action === 'directory') {
+        setShowDirectoryModal(true);
+      } else if (action === 'ai') {
+        if (isMobile) setMobileTab('ai');
+        setShowAiDrawer(true);
+      } else if (action === 'split') {
+        setAppMode('data');
+        mt.toggleSplitEditor();
+      } else if (action === 'command_palette') {
+        setShowCommandPalette(true);
+      } else if (action === 'history') {
+        setHistoryModal({ open: true, tab: 'history' });
+      } else if (action === 'audit') {
+        setAuditModalState({ open: true, fromExport: false });
+      }
+    },
+    [isMobile, markOnboardingSeen, mt, selectSection]
+  );
 
   const handleLoadSampleReport = useCallback(
     async (andStartTour = false) => {
@@ -2368,6 +2398,7 @@ export const App: React.FC = () => {
           <div style={{ position: 'relative' }} onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
+              data-tour="btn-new-project"
               className="btn btn-sm btn-new-project"
               onClick={() => {
                 setShowToolsMenu(false);
@@ -2777,6 +2808,7 @@ export const App: React.FC = () => {
 
           <button
             type="button"
+            data-tour="btn-ai-copilot"
             className={`btn btn-sm btn-ai-copilot${showAiDrawer ? ' active' : ''}`}
             onClick={() => setShowAiDrawer((o) => !o)}
             title="Open Rotaract AI Copilot — interview, write, map SDGs & run actions (Alt + I)"
@@ -3652,6 +3684,7 @@ export const App: React.FC = () => {
           stepIndex={tourStep}
           onStepChange={applyTourStep}
           onComplete={finishTour}
+          onTryAction={handleTourTryAction}
           onLoadSample={() => void handleLoadSampleReport(false)}
           hasSampleLoaded={Boolean(activeReport?.title.startsWith('[Sample]'))}
         />
