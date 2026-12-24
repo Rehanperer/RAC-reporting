@@ -1,5 +1,6 @@
 :root,
 [data-theme='light'] {
+  color-scheme: light;
   --bg-app: #f5f5f7;
   --bg-panel: #ffffff;
   --bg-subtle: #f4f4f5;
@@ -29,9 +30,14 @@
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.1);
   --shadow-page: 0 8px 28px rgba(0, 0, 0, 0.14);
+
+  --scrollbar-thumb: rgba(17, 17, 19, 0.18);
+  --scrollbar-thumb-hover: rgba(17, 17, 19, 0.34);
+  --scrollbar-thumb-active: rgba(37, 99, 235, 0.65);
 }
 
 [data-theme='dark'] {
+  color-scheme: dark;
   /* True neutral obsidian / charcoal palette matching reference UI */
   --bg-app: #0d0d0d;
   --bg-panel: #141414;
@@ -62,10 +68,53 @@
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
   --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.65);
   --shadow-page: 0 10px 34px rgba(0, 0, 0, 0.75);
+
+  --scrollbar-thumb: rgba(255, 255, 255, 0.14);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
+  --scrollbar-thumb-active: rgba(43, 131, 246, 0.72);
 }
 
 * {
   box-sizing: border-box;
+}
+
+/* Custom sleek floating scrollbars (WebKit/Blink: Chrome, Brave, Edge, Safari) */
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+  border-width: 2px;
+}
+
+*::-webkit-scrollbar-thumb:active {
+  background-color: var(--scrollbar-thumb-active);
+  border-width: 2px;
+}
+
+/* Standard fallback for Firefox only (so it does not override WebKit pill styling in Chromium 121+) */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
 }
 
 html,
