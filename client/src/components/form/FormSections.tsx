@@ -10,6 +10,8 @@ import {
   type TemplateMetadata,
 } from '../../../../shared/types';
 import { countWords, detectPrPlatform } from '../../../../shared/audit';
+import { hasRichContent } from '../../../../shared/richText';
+import { RichTextEditor } from '../ui/RichTextEditor';
 
 export type SectionId =
   | 'cover'
@@ -293,8 +295,8 @@ export const FormSections: React.FC<FormSectionProps> = ({
   }
 
   if (section === 'sec02') {
-    const obj2Mismatch = Boolean(report.objective2.trim()) !== Boolean(report.howObjective2Met.trim());
-    const obj3Mismatch = Boolean(report.objective3.trim()) !== Boolean(report.howObjective3Met.trim());
+    const obj2Mismatch = hasRichContent(report.objective2) !== hasRichContent(report.howObjective2Met);
+    const obj3Mismatch = hasRichContent(report.objective3) !== hasRichContent(report.howObjective3Met);
     return (
       <>
         {renderSectionIssueBanner()}
@@ -303,7 +305,7 @@ export const FormSections: React.FC<FormSectionProps> = ({
             <div>
               <h2 className="card-title">Section 02: Description & Focus Areas</h2>
               <p className="card-subtitle">
-                Supports multi-line paragraphs, bullet lists (- item), Sinhala, Tamil, RTL, and emoji.
+                Format with bold, lists, colors &amp; headings, or paste formatted text directly from Word, Google Docs, or ChatGPT. Sinhala, Tamil, RTL &amp; emoji supported.
               </p>
             </div>
           </div>
@@ -314,12 +316,11 @@ export const FormSections: React.FC<FormSectionProps> = ({
               </label>
               <WordCount text={report.projectDescription} />
             </div>
-            <textarea
-              className="textarea"
-              rows={5}
+            <RichTextEditor
               value={report.projectDescription}
-              onChange={(e) => setField('projectDescription', e.target.value)}
-              placeholder="Describe the project, context, and key activities..."
+              onChange={(val) => setField('projectDescription', val)}
+              minHeight={130}
+              placeholder="Describe the project, context, and key activities — or paste formatted text directly..."
             />
           </div>
           <div className="field">
@@ -329,11 +330,11 @@ export const FormSections: React.FC<FormSectionProps> = ({
               </label>
               <WordCount text={report.focusArea1} />
             </div>
-            <textarea
-              className="textarea"
-              rows={2}
+            <RichTextEditor
               value={report.focusArea1}
-              onChange={(e) => setField('focusArea1', e.target.value)}
+              onChange={(val) => setField('focusArea1', val)}
+              minHeight={72}
+              compact
             />
           </div>
           <div className="field">
@@ -341,11 +342,11 @@ export const FormSections: React.FC<FormSectionProps> = ({
               <label>2. Focus Area 2 (Optional)</label>
               <WordCount text={report.focusArea2} />
             </div>
-            <textarea
-              className="textarea"
-              rows={2}
+            <RichTextEditor
               value={report.focusArea2}
-              onChange={(e) => setField('focusArea2', e.target.value)}
+              onChange={(val) => setField('focusArea2', val)}
+              minHeight={72}
+              compact
             />
           </div>
           <div className="field">
@@ -353,11 +354,11 @@ export const FormSections: React.FC<FormSectionProps> = ({
               <label>3. Focus Area 3 (Optional)</label>
               <WordCount text={report.focusArea3} />
             </div>
-            <textarea
-              className="textarea"
-              rows={2}
+            <RichTextEditor
               value={report.focusArea3}
-              onChange={(e) => setField('focusArea3', e.target.value)}
+              onChange={(val) => setField('focusArea3', val)}
+              minHeight={72}
+              compact
             />
           </div>
           <div className="field">
@@ -367,11 +368,10 @@ export const FormSections: React.FC<FormSectionProps> = ({
               </label>
               <WordCount text={report.overallGoalsAndTakeaways} />
             </div>
-            <textarea
-              className="textarea"
-              rows={3}
+            <RichTextEditor
               value={report.overallGoalsAndTakeaways}
-              onChange={(e) => setField('overallGoalsAndTakeaways', e.target.value)}
+              onChange={(val) => setField('overallGoalsAndTakeaways', val)}
+              minHeight={96}
             />
           </div>
         </div>
@@ -390,14 +390,15 @@ export const FormSections: React.FC<FormSectionProps> = ({
                 <label>
                   Objective {idx} {req && <span className="req-star">*</span>}
                 </label>
-                <textarea
-                  className={`textarea${mismatch && !report[objKey].trim() ? ' field-issue-warn' : ''}`}
-                  rows={3}
+                <RichTextEditor
+                  className={mismatch && !hasRichContent(report[objKey]) ? 'field-issue-warn' : ''}
+                  minHeight={84}
+                  compact
                   value={report[objKey]}
-                  onChange={(e) => setField(objKey, e.target.value)}
+                  onChange={(val) => setField(objKey, val)}
                   placeholder={idx === 1 ? 'Ex – Enhance Fellowship among club members' : ''}
                 />
-                {mismatch && !report[objKey].trim() && (
+                {mismatch && !hasRichContent(report[objKey]) && (
                   <span className="field-inline-warn">Fill Objective {idx} to match "How Objective {idx} was met".</span>
                 )}
               </div>
@@ -405,14 +406,15 @@ export const FormSections: React.FC<FormSectionProps> = ({
                 <label>
                   How Objective {idx} was met {req && <span className="req-star">*</span>}
                 </label>
-                <textarea
-                  className={`textarea${mismatch && !report[metKey].trim() ? ' field-issue-warn' : ''}`}
-                  rows={3}
+                <RichTextEditor
+                  className={mismatch && !hasRichContent(report[metKey]) ? 'field-issue-warn' : ''}
+                  minHeight={84}
+                  compact
                   value={report[metKey]}
-                  onChange={(e) => setField(metKey, e.target.value)}
+                  onChange={(val) => setField(metKey, val)}
                   placeholder={idx === 1 ? 'Ex – Conducting interactive ice-breaker sessions' : ''}
                 />
-                {mismatch && !report[metKey].trim() && (
+                {mismatch && !hasRichContent(report[metKey]) && (
                   <span className="field-inline-warn">Explain how Objective {idx} was met.</span>
                 )}
               </div>
@@ -525,11 +527,10 @@ export const FormSections: React.FC<FormSectionProps> = ({
           </div>
           <div className="field">
             <label>Other Goals (Optional)</label>
-            <textarea
-              className="textarea"
-              rows={3}
+            <RichTextEditor
+              minHeight={84}
               value={report.otherGoals}
-              onChange={(e) => setField('otherGoals', e.target.value)}
+              onChange={(val) => setField('otherGoals', val)}
               placeholder="Any additional district or club goals..."
             />
           </div>
@@ -1279,11 +1280,10 @@ export const FormSections: React.FC<FormSectionProps> = ({
             </div>
             <WordCount text={report.projectPlanning} />
           </div>
-          <textarea
-            className="textarea"
-            rows={6}
+          <RichTextEditor
+            minHeight={148}
             value={report.projectPlanning}
-            onChange={(e) => setField('projectPlanning', e.target.value)}
+            onChange={(val) => setField('projectPlanning', val)}
             placeholder="Outline planning meetings, task assignments, logistics, and execution timeline..."
           />
         </div>
@@ -1648,11 +1648,10 @@ export const FormSections: React.FC<FormSectionProps> = ({
             <label>Project Outcomes: Short term</label>
             <WordCount text={report.shortTermOutcomes} />
           </div>
-          <textarea
-            className="textarea"
-            rows={4}
+          <RichTextEditor
+            minHeight={104}
             value={report.shortTermOutcomes}
-            onChange={(e) => setField('shortTermOutcomes', e.target.value)}
+            onChange={(val) => setField('shortTermOutcomes', val)}
           />
         </div>
         <div className={`field${highlightedSubSection === 'sec07-long' ? ' card-highlight-flash' : ''}`} data-subsection="sec07-long">
@@ -1660,11 +1659,10 @@ export const FormSections: React.FC<FormSectionProps> = ({
             <label>Project Outcomes: Long term</label>
             <WordCount text={report.longTermOutcomes} />
           </div>
-          <textarea
-            className="textarea"
-            rows={4}
+          <RichTextEditor
+            minHeight={104}
             value={report.longTermOutcomes}
-            onChange={(e) => setField('longTermOutcomes', e.target.value)}
+            onChange={(val) => setField('longTermOutcomes', val)}
           />
         </div>
         <div className={`field${highlightedSubSection === 'sec07-scope' ? ' card-highlight-flash' : ''}`} data-subsection="sec07-scope">
@@ -1672,11 +1670,10 @@ export const FormSections: React.FC<FormSectionProps> = ({
             <label>Scope for Improvement</label>
             <WordCount text={report.scopeForImprovement} />
           </div>
-          <textarea
-            className="textarea"
-            rows={4}
+          <RichTextEditor
+            minHeight={104}
             value={report.scopeForImprovement}
-            onChange={(e) => setField('scopeForImprovement', e.target.value)}
+            onChange={(val) => setField('scopeForImprovement', val)}
           />
         </div>
       </div>
@@ -1768,17 +1765,19 @@ export const FormSections: React.FC<FormSectionProps> = ({
         ))}
 
         <div className="field">
-          <label>Overall Description (Short Paragraph)</label>
-          <textarea
-            className="textarea"
-            rows={4}
+          <div className="field-label-row">
+            <label>Overall Description (Short Paragraph)</label>
+            <WordCount text={report.annualSummary.shortDescription} />
+          </div>
+          <RichTextEditor
+            minHeight={104}
             placeholder={
-              report.projectDescription
+              hasRichContent(report.projectDescription)
                 ? `Defaults to first 400 chars of Project Description if left blank...`
                 : 'Enter a concise summary paragraph for the annual report...'
             }
             value={report.annualSummary.shortDescription}
-            onChange={(e) => updateSummary({ shortDescription: e.target.value })}
+            onChange={(val) => updateSummary({ shortDescription: val })}
           />
         </div>
       </div>

@@ -1,4 +1,5 @@
 import { DOMParser, XMLSerializer, type Document, type Element, type Node } from '@xmldom/xmldom';
+import { isRichHtml, parseRichTextToBlocks } from '../richText.js';
 
 export type { Document, Element, Node };
 
@@ -180,7 +181,12 @@ export interface RunStyleOptions {
   fontSizeHalfPt?: number; // e.g., 22 = 11pt, 24 = 12pt
   bold?: boolean;
   italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
+  vertAlign?: 'subscript' | 'superscript';
   colorHex?: string;
+  highlightHex?: string;
+  code?: boolean;
   baseRPr?: Element | null;
 }
 
@@ -239,8 +245,30 @@ export function appendScriptAwareRuns(
         removeDirectChildren(rPr, 'iCs');
       }
     }
+    if (opts.underline) {
+      setOrReplaceChild(doc, rPr, 'u', { val: 'single' });
+    }
+    if (opts.strike) {
+      setOrReplaceChild(doc, rPr, 'strike', {});
+    }
+    if (opts.vertAlign) {
+      setOrReplaceChild(doc, rPr, 'vertAlign', { val: opts.vertAlign });
+    }
     if (opts.colorHex) {
       setOrReplaceChild(doc, rPr, 'color', { val: opts.colorHex.replace(/^#/, '') });
+    }
+    if (opts.highlightHex) {
+      setOrReplaceChild(doc, rPr, 'shd', {
+        val: 'clear',
+        color: 'auto',
+        fill: opts.highlightHex.replace(/^#/, ''),
+      });
+    }
+    if (opts.code && seg.script === 'latin') {
+      setRFonts(doc, rPr, 'Consolas', 'Consolas', 'Consolas');
+      if (!opts.highlightHex) {
+        setOrReplaceChild(doc, rPr, 'shd', { val: 'clear', color: 'auto', fill: 'F1F5F9' });
+      }
     }
 
     // Script-specific fallback fonts & bidi/lang hints
@@ -310,7 +338,9 @@ export function removeDirectChildren(parent: Element, localName: string): void {
 }
 
 /**
- * Create one or more <w:p> paragraphs from multi-line text, handling blank lines and simple bullet prefixes.
+ * Create one or more <w:p> paragraphs from either rich formatted HTML or plain multi-line text,
+ * faithfully rendering bold, italic, underline, strike, sub/sup, colors, highlights, headings,
+ * nested bullet & numbered lists, blockquotes, alignment, and horizontal dividers into native OOXML.
  */
 export function buildTextParagraphs(
   doc: Document,
@@ -321,37 +351,176 @@ export function buildTextParagraphs(
   if (!cleaned.trim()) {
     const emptyP = createWElement(doc, 'p');
     const pPr = createWElement(doc, 'pPr');
-    pPr.appendChild(createWElement(doc, 'spacing', { after: String(opts.spacingAfter ?? 60), line: String(opts.line ?? 260), lineRule: 'auto' }));
+    pPr.appendChild(
+      createWElement(doc, 'spacing', {
+        after: String(opts.spacingAfter ?? 60),
+        line: String(opts.line ?? 260),
+        lineRule: 'auto',
+      })
+    );
     emptyP.appendChild(pPr);
     return [emptyP];
   }
 
-  const lines = cleaned.split('\n');
+  // Fast path for legacy plain text (preserves exact existing formatting & bullet behavior)
+  if (!isRichHtml(cleaned)) {
+    const lines = cleaned.split('\n');
+    const paragraphs: Element[] = [];
+
+    for (const line of lines) {
+      const p = createWElement(doc, 'p');
+      const pPr = createWElement(doc, 'pPr');
+      const spacingAttrs: Record<string, string> = {
+        after: String(opts.spacingAfter ?? 80),
+        line: String(opts.line ?? 260),
+        lineRule: 'auto',
+      };
+      if (opts.spacingBefore !== undefined) {
+        spacingAttrs.before = String(opts.spacingBefore);
+      }
+      pPr.appendChild(createWElement(doc, 'spacing', spacingAttrs));
+
+      const bulletMatch = line.match(/^\s*([-•*])\s+(.*)$/);
+      if (bulletMatch) {
+        pPr.appendChild(createWElement(doc, 'ind', { left: '360', hanging: '180' }));
+        p.appendChild(pPr);
+        appendScriptAwareRuns(doc, p, `•  ${bulletMatch[2]}`, opts);
+      } else {
+        p.appendChild(pPr);
+        appendScriptAwareRuns(doc, p, line, opts);
+      }
+      paragraphs.push(p);
+    }
+
+    return paragraphs;
+  }
+
+  // Rich HTML path -> native Word OOXML paragraphs & styled runs
+  const blocks = parseRichTextToBlocks(cleaned);
+  if (blocks.length === 0) {
+    return buildTextParagraphs(doc, '', opts);
+  }
+
+  const BULLET_GLYPHS = ['•', '◦', '▪', '–'];
+  const baseFontSize = opts.fontSizeHalfPt ?? 22;
   const paragraphs: Element[] = [];
 
-  for (const line of lines) {
+  for (const block of blocks) {
     const p = createWElement(doc, 'p');
     const pPr = createWElement(doc, 'pPr');
+
     const spacingAttrs: Record<string, string> = {
-      after: String(opts.spacingAfter ?? 80),
+      after: String(
+        block.type === 'bullet' || block.type === 'numbered'
+          ? 50
+          : block.type === 'heading3' || block.type === 'heading4'
+            ? 80
+            : opts.spacingAfter ?? 90
+      ),
       line: String(opts.line ?? 260),
       lineRule: 'auto',
     };
-    if (opts.spacingBefore !== undefined) {
-      spacingAttrs.before = String(opts.spacingBefore);
-    }
+    if (block.type === 'heading3') spacingAttrs.before = '140';
+    else if (block.type === 'heading4') spacingAttrs.before = '100';
+    else if (block.type === 'blockquote') spacingAttrs.before = '60';
+    else if (opts.spacingBefore !== undefined) spacingAttrs.before = String(opts.spacingBefore);
+
     pPr.appendChild(createWElement(doc, 'spacing', spacingAttrs));
 
-    // Handle bullet lines (- item, * item, • item) cleanly with hanging indent
-    const bulletMatch = line.match(/^\s*([-•*])\s+(.*)$/);
-    if (bulletMatch) {
-      pPr.appendChild(createWElement(doc, 'ind', { left: '360', hanging: '180' }));
-      p.appendChild(pPr);
-      appendScriptAwareRuns(doc, p, `•  ${bulletMatch[2]}`, opts);
-    } else {
-      p.appendChild(pPr);
-      appendScriptAwareRuns(doc, p, line, opts);
+    if (block.align) {
+      const jcVal = block.align === 'justify' ? 'both' : block.align;
+      pPr.appendChild(createWElement(doc, 'jc', { val: jcVal }));
     }
+
+    if (block.type === 'hr') {
+      const pBdr = createWElement(doc, 'pBdr');
+      pBdr.appendChild(
+        createWElement(doc, 'bottom', { val: 'single', sz: '6', space: '4', color: 'CBD5E1' })
+      );
+      pPr.appendChild(pBdr);
+      p.appendChild(pPr);
+      paragraphs.push(p);
+      continue;
+    }
+
+    if (block.type === 'heading3' || block.type === 'heading4') {
+      pPr.appendChild(createWElement(doc, 'keepNext'));
+    }
+
+    if (block.type === 'blockquote') {
+      pPr.appendChild(createWElement(doc, 'ind', { left: '360', right: '180' }));
+      const pBdr = createWElement(doc, 'pBdr');
+      pBdr.appendChild(
+        createWElement(doc, 'left', { val: 'single', sz: '18', space: '10', color: '7030A0' })
+      );
+      pPr.appendChild(pBdr);
+    }
+
+    if (block.type === 'bullet') {
+      const lvl = Math.max(0, Math.min(3, block.level ?? 0));
+      pPr.appendChild(
+        createWElement(doc, 'ind', { left: String(360 + lvl * 300), hanging: '180' })
+      );
+    } else if (block.type === 'numbered') {
+      const lvl = Math.max(0, Math.min(3, block.level ?? 0));
+      pPr.appendChild(
+        createWElement(doc, 'ind', { left: String(420 + lvl * 300), hanging: '240' })
+      );
+    }
+
+    p.appendChild(pPr);
+
+    // Prepend bullet glyph or numbered prefix
+    if (block.type === 'bullet') {
+      const lvl = Math.max(0, Math.min(3, block.level ?? 0));
+      appendScriptAwareRuns(doc, p, `${BULLET_GLYPHS[lvl]}  `, {
+        ...opts,
+        bold: false,
+        italic: false,
+      });
+    } else if (block.type === 'numbered') {
+      const lvl = Math.max(0, Math.min(3, block.level ?? 0));
+      const idx = block.orderIndex ?? 1;
+      const prefix =
+        lvl === 1
+          ? `${String.fromCharCode(96 + (((idx - 1) % 26) + 1))}.  `
+          : `${idx}.  `;
+      appendScriptAwareRuns(doc, p, prefix, {
+        ...opts,
+        bold: true,
+        italic: false,
+      });
+    }
+
+    // Append each styled rich run
+    for (const run of block.runs) {
+      const isHeading = block.type === 'heading3' || block.type === 'heading4';
+      const runOpts: RunStyleOptions = {
+        ...opts,
+        fontSizeHalfPt:
+          block.type === 'heading3'
+            ? Math.max(26, baseFontSize + 4)
+            : block.type === 'heading4'
+              ? Math.max(24, baseFontSize + 2)
+              : opts.fontSizeHalfPt,
+        bold: run.bold ?? (isHeading ? true : opts.bold),
+        italic: run.italic ?? (block.type === 'blockquote' ? true : opts.italic),
+        underline: run.underline || Boolean(run.href),
+        strike: run.strike,
+        vertAlign: run.sup ? 'superscript' : run.sub ? 'subscript' : undefined,
+        colorHex:
+          run.colorHex ||
+          (block.type === 'heading3'
+            ? '1B365D'
+            : block.type === 'blockquote'
+              ? '475569'
+              : opts.colorHex),
+        highlightHex: run.highlightHex,
+        code: run.code,
+      };
+      appendScriptAwareRuns(doc, p, run.text, runOpts);
+    }
+
     paragraphs.push(p);
   }
 

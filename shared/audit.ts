@@ -8,12 +8,12 @@ import {
   type DirectoryPartner,
   type ReportData,
 } from './types.js';
+import { hasRichContent, richTextToPlainText } from './richText.js';
 
 export function countWords(text: string | undefined | null): number {
-  if (!text) return 0;
-  const trimmed = text.trim();
-  if (!trimmed) return 0;
-  return trimmed.split(/\s+/).length;
+  const plain = richTextToPlainText(text).trim();
+  if (!plain) return 0;
+  return plain.split(/\s+/).length;
 }
 
 export function detectPrPlatform(url: string): string | null {
@@ -82,18 +82,18 @@ export function runPreSubmissionAudit(report: ReportData): AuditSummary {
   checkMandatory('sec01', '01 Initial', 'Venue', Boolean(report.venue.trim()));
   checkMandatory('sec01', '01 Initial', 'Avenue', Boolean(report.avenue.trim()));
 
-  checkMandatory('sec02', '02 Description', 'Project Description', Boolean(report.projectDescription.trim()), undefined, 'sec02-desc');
-  checkMandatory('sec02', '02 Description', 'Focus Area 1', Boolean(report.focusArea1.trim()), undefined, 'sec02-desc');
+  checkMandatory('sec02', '02 Description', 'Project Description', hasRichContent(report.projectDescription), undefined, 'sec02-desc');
+  checkMandatory('sec02', '02 Description', 'Focus Area 1', hasRichContent(report.focusArea1), undefined, 'sec02-desc');
   checkMandatory(
     'sec02',
     '02 Description',
     'Overall Goals and Takeaways',
-    Boolean(report.overallGoalsAndTakeaways.trim()),
+    hasRichContent(report.overallGoalsAndTakeaways),
     undefined,
     'sec02-desc'
   );
-  checkMandatory('sec02', '02 Description', 'Objective 1', Boolean(report.objective1.trim()), undefined, 'sec02-obj');
-  checkMandatory('sec02', '02 Description', 'How Objective 1 was met', Boolean(report.howObjective1Met.trim()), undefined, 'sec02-obj');
+  checkMandatory('sec02', '02 Description', 'Objective 1', hasRichContent(report.objective1), undefined, 'sec02-obj');
+  checkMandatory('sec02', '02 Description', 'How Objective 1 was met', hasRichContent(report.howObjective1Met), undefined, 'sec02-obj');
 
   const hasSdg = Object.values(report.sdgSelections).some((v) => v && v.trim() !== '');
   checkMandatory(
@@ -150,7 +150,7 @@ export function runPreSubmissionAudit(report: ReportData): AuditSummary {
     'sec04-expenses'
   );
 
-  checkMandatory('sec05', '05 Planning & PR', 'Project Planning', Boolean(report.projectPlanning.trim()), undefined, 'sec05-plan');
+  checkMandatory('sec05', '05 Planning & PR', 'Project Planning', hasRichContent(report.projectPlanning), undefined, 'sec05-plan');
   checkMandatory(
     'sec05',
     '05 Planning & PR',
@@ -171,7 +171,7 @@ export function runPreSubmissionAudit(report: ReportData): AuditSummary {
   // Bonus completion checkpoints (non-mandatory, adds final polish to % meter)
   const optionalChecks = [
     report.beneficiaries.some((b) => b.trim().length > 0),
-    report.shortTermOutcomes.trim().length > 0,
+    hasRichContent(report.shortTermOutcomes),
     report.photos.length > 0,
   ];
   totalCheckpoints += optionalChecks.length;
@@ -193,26 +193,26 @@ export function runPreSubmissionAudit(report: ReportData): AuditSummary {
   }
 
   // 2b. Unpaired Objectives & How-Met (Objectives 2 & 3)
-  if (Boolean(report.objective2.trim()) !== Boolean(report.howObjective2Met.trim())) {
+  if (hasRichContent(report.objective2) !== hasRichContent(report.howObjective2Met)) {
     push({
       severity: 'warning',
       sectionId: 'sec02',
       subSectionId: 'sec02-obj',
       sectionLabel: '02 Description',
       field: 'Objective 2',
-      message: report.objective2.trim()
+      message: hasRichContent(report.objective2)
         ? 'Objective 2 is filled, but "How Objective 2 was met" is blank.'
         : '"How Objective 2 was met" is filled, but Objective 2 is blank.',
     });
   }
-  if (Boolean(report.objective3.trim()) !== Boolean(report.howObjective3Met.trim())) {
+  if (hasRichContent(report.objective3) !== hasRichContent(report.howObjective3Met)) {
     push({
       severity: 'warning',
       sectionId: 'sec02',
       subSectionId: 'sec02-obj',
       sectionLabel: '02 Description',
       field: 'Objective 3',
-      message: report.objective3.trim()
+      message: hasRichContent(report.objective3)
         ? 'Objective 3 is filled, but "How Objective 3 was met" is blank.'
         : '"How Objective 3 was met" is filled, but Objective 3 is blank.',
     });

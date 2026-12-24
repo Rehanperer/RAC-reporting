@@ -8,6 +8,8 @@ import {
   type ReportData,
   type TemplateMetadata,
 } from '../../../../shared/types';
+import { hasRichContent, richTextToPlainText } from '../../../../shared/richText';
+import { RichTextView } from '../ui/RichTextEditor';
 
 interface PrintSheetProps {
   report: ReportData;
@@ -334,51 +336,51 @@ const PrintSheetInner: React.FC<PrintSheetProps> = ({ report, metadata }) => {
           </h2>
           {renderCustomBlocks('sec02')}
           <div style={{ fontWeight: 700, marginBottom: 3 }}>Project Description</div>
-          <div style={boxStyle}>{report.projectDescription}</div>
+          <RichTextView value={report.projectDescription} style={boxStyle} />
           <div style={{ fontWeight: 700, marginBottom: 3 }}>1. Focus Area 1</div>
-          <div style={boxStyle}>{report.focusArea1}</div>
-          {report.focusArea2.trim() && (
+          <RichTextView value={report.focusArea1} style={boxStyle} />
+          {hasRichContent(report.focusArea2) && (
             <>
               <div style={{ fontWeight: 700, marginBottom: 3 }}>2. Focus Area 2</div>
-              <div style={boxStyle}>{report.focusArea2}</div>
+              <RichTextView value={report.focusArea2} style={boxStyle} />
             </>
           )}
-          {report.focusArea3.trim() && (
+          {hasRichContent(report.focusArea3) && (
             <>
               <div style={{ fontWeight: 700, marginBottom: 3 }}>3. Focus Area 3</div>
-              <div style={boxStyle}>{report.focusArea3}</div>
+              <RichTextView value={report.focusArea3} style={boxStyle} />
             </>
           )}
           <div style={{ fontWeight: 700, marginBottom: 3 }}>Overall Goals and Takeaways</div>
-          <div style={boxStyle}>{report.overallGoalsAndTakeaways}</div>
+          <RichTextView value={report.overallGoalsAndTakeaways} style={boxStyle} />
 
           <div style={{ fontWeight: 700, marginBottom: 3 }}>Objective 1</div>
-          <div style={boxStyle}>{report.objective1}</div>
-          {report.objective2.trim() && (
+          <RichTextView value={report.objective1} style={boxStyle} />
+          {hasRichContent(report.objective2) && (
             <>
               <div style={{ fontWeight: 700, marginBottom: 3 }}>Objective 2</div>
-              <div style={boxStyle}>{report.objective2}</div>
+              <RichTextView value={report.objective2} style={boxStyle} />
             </>
           )}
-          {report.objective3.trim() && (
+          {hasRichContent(report.objective3) && (
             <>
               <div style={{ fontWeight: 700, marginBottom: 3 }}>Objective 3</div>
-              <div style={boxStyle}>{report.objective3}</div>
+              <RichTextView value={report.objective3} style={boxStyle} />
             </>
           )}
 
           <div style={{ fontWeight: 700, marginBottom: 3 }}>How Objective 1 was met</div>
-          <div style={boxStyle}>{report.howObjective1Met}</div>
-          {report.howObjective2Met.trim() && (
+          <RichTextView value={report.howObjective1Met} style={boxStyle} />
+          {hasRichContent(report.howObjective2Met) && (
             <>
               <div style={{ fontWeight: 700, marginBottom: 3 }}>How Objective 2 was met</div>
-              <div style={boxStyle}>{report.howObjective2Met}</div>
+              <RichTextView value={report.howObjective2Met} style={boxStyle} />
             </>
           )}
-          {report.howObjective3Met.trim() && (
+          {hasRichContent(report.howObjective3Met) && (
             <>
               <div style={{ fontWeight: 700, marginBottom: 3 }}>How Objective 3 was met</div>
-              <div style={boxStyle}>{report.howObjective3Met}</div>
+              <RichTextView value={report.howObjective3Met} style={boxStyle} />
             </>
           )}
 
@@ -424,10 +426,10 @@ const PrintSheetInner: React.FC<PrintSheetProps> = ({ report, metadata }) => {
             </table>
           </div>
 
-          {report.otherGoals.trim() && (
+          {hasRichContent(report.otherGoals) && (
             <>
               <div style={{ fontWeight: 700, marginBottom: 3 }}>Other Goals</div>
-              <div style={boxStyle}>{report.otherGoals}</div>
+              <RichTextView value={report.otherGoals} style={boxStyle} />
             </>
           )}
           {renderFloating('sec02')}
@@ -587,7 +589,7 @@ const PrintSheetInner: React.FC<PrintSheetProps> = ({ report, metadata }) => {
           </h2>
           {renderCustomBlocks('sec05')}
           <div style={{ fontWeight: 700, marginBottom: 3 }}>Project Planning</div>
-          <div style={boxStyle}>{report.projectPlanning}</div>
+          <RichTextView value={report.projectPlanning} style={boxStyle} />
 
           <div style={{ breakBefore: pageBreaks.prPlan ? 'page' : 'auto', marginTop: 10 }}>
             <div style={{ fontWeight: 700, marginBottom: 4 }}>PR Content Timeline</div>
@@ -655,11 +657,11 @@ const PrintSheetInner: React.FC<PrintSheetProps> = ({ report, metadata }) => {
           </h2>
           {renderCustomBlocks('sec07')}
           <div style={{ fontWeight: 700, marginBottom: 3 }}>Project Outcomes: Short term</div>
-          <div style={boxStyle}>{report.shortTermOutcomes}</div>
+          <RichTextView value={report.shortTermOutcomes} style={boxStyle} />
           <div style={{ fontWeight: 700, marginBottom: 3 }}>Project Outcomes: Long term</div>
-          <div style={boxStyle}>{report.longTermOutcomes}</div>
+          <RichTextView value={report.longTermOutcomes} style={boxStyle} />
           <div style={{ fontWeight: 700, marginBottom: 3 }}>Scope for Improvement</div>
-          <div style={boxStyle}>{report.scopeForImprovement}</div>
+          <RichTextView value={report.scopeForImprovement} style={boxStyle} />
           {renderFloating('sec07')}
         </section>
 
@@ -784,11 +786,15 @@ const PrintSheetInner: React.FC<PrintSheetProps> = ({ report, metadata }) => {
             </div>
             <div style={{ marginTop: 10 }}>
               <strong>Overall Description:</strong>
-              <div style={{ whiteSpace: 'pre-wrap', marginTop: 4 }}>
-                {report.annualSummary.shortDescription.trim() ||
-                  report.projectDescription.trim().slice(0, 400) ||
-                  '—'}
-              </div>
+              <RichTextView
+                value={
+                  hasRichContent(report.annualSummary.shortDescription)
+                    ? report.annualSummary.shortDescription
+                    : richTextToPlainText(report.projectDescription).slice(0, 400)
+                }
+                emptyFallback="—"
+                style={{ marginTop: 4 }}
+              />
             </div>
           </div>
           {renderFloating('summary')}

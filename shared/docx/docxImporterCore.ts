@@ -17,6 +17,12 @@ import {
   type TemplateMetadata,
 } from '../types.js';
 import {
+  blocksToSafeHtml,
+  type RichAlign,
+  type RichBlock,
+  type RichRun,
+} from '../richText.js';
+import {
   A_NS,
   EMU_PER_INCH,
   MC_NS,
@@ -201,11 +207,188 @@ function getParagraphWithListPrefix(p: Element): string {
   return txt;
 }
 
+function isWBoolEnabled(rPr: Element, tagName: string): boolean {
+  const el = getFirstDirectChild(rPr, tagName);
+  if (!el) return false;
+  const val = (el.getAttributeNS(W_NS, 'val') || el.getAttribute('w:val') || '').toLowerCase();
+  return val !== '0' && val !== 'false' && val !== 'none';
+}
+
+/**
+ * Extracts narrative paragraphs preserving rich Word formatting (bold, italic, underline, strike,
+ * sub/sup, deliberate colors/highlights, bullet/numbered lists, blockquotes & alignment) when present,
+ * and returning clean plain text when no rich formatting is present.
+ */
+function extractRichNarrativeFromParagraphs(ps: Element[]): string {
+  if (ps.length === 0) return '';
+
+  let hasRichFormatting = false;
+  const blocks: RichBlock[] = [];
+  let numCounter = 0;
+
+  for (const p of ps) {
+    const pPr = getFirstDirectChild(p, 'pPr');
+    const hasNumPr = Boolean(pPr && getFirstDirectChild(pPr, 'numPr'));
+    const jcEl = pPr ? getFirstDirectChild(pPr, 'jc') : null;
+    const jcVal = (jcEl?.getAttributeNS(W_NS, 'val') || jcEl?.getAttribute('w:val') || '').toLowerCase();
+    const align: RichAlign | undefined =
+      jcVal === 'center'
+        ? 'center'
+        : jcVal === 'right'
+          ? 'right'
+          : jcVal === 'both' || jcVal === 'justify'
+            ? 'justify'
+            : undefined;
+    if (align) hasRichFormatting = true;
+
+    const pBdr = pPr ? getFirstDirectChild(pPr, 'pBdr') : null;
+    const isBlockquote = Boolean(pBdr && getFirstDirectChild(pBdr, 'left'));
+    const isHr =
+      Boolean(pBdr && getFirstDirectChild(pBdr, 'bottom')) && !getParagraphDirectText(p).trim();
+    if (isHr) {
+      hasRichFormatting = true;
+      blocks.push({ type: 'hr', runs: [] });
+      continue;
+    }
+
+    const runs: RichRun[] = [];
+    const directChildren = Array.from(p.childNodes).filter((n) => n.nodeType === 1) as Element[];
+
+    const collectRun = (rEl: Element) => {
+      // Skip drawings/AlternateContent inside runs
+      const rTxt = getParagraphDirectText(rEl);
+      if (!rTxt) return;
+      const rPr = getFirstDirectChild(rEl, 'rPr');
+      const run: RichRun = { text: rTxt };
+      if (rPr) {
+        if (isWBoolEnabled(rPr, 'b')) {
+          run.bold = true;
+          hasRichFormatting = true;
+        }
+        if (isWBoolEnabled(rPr, 'i')) {
+          run.italic = true;
+          hasRichFormatting = true;
+        }
+        const uEl = getFirstDirectChild(rPr, 'u');
+        if (uEl) {
+          const uVal = (uEl.getAttributeNS(W_NS, 'val') || uEl.getAttribute('w:val') || 'single').toLowerCase();
+          if (uVal !== 'none') {
+            run.underline = true;
+            hasRichFormatting = true;
+          }
+        }
+        if (isWBoolEnabled(rPr, 'strike') || isWBoolEnabled(rPr, 'dstrike')) {
+          run.strike = true;
+          hasRichFormatting = true;
+        }
+        const vaEl = getFirstDirectChild(rPr, 'vertAlign');
+        const vaVal = (vaEl?.getAttributeNS(W_NS, 'val') || vaEl?.getAttribute('w:val') || '').toLowerCase();
+        if (vaVal === 'superscript') {
+          run.sup = true;
+          hasRichFormatting = true;
+        } else if (vaVal === 'subscript') {
+          run.sub = true;
+          hasRichFormatting = true;
+        }
+        const colorEl = getFirstDirectChild(rPr, 'color');
+        const colorVal = (colorEl?.getAttributeNS(W_NS, 'val') || colorEl?.getAttribute('w:val') || '').toUpperCase();
+        if (/^[0-9A-F]{6}$/.test(colorVal) && colorVal !== '000000' && colorVal !== '111111' && colorVal !== 'FFFFFF') {
+          run.colorHex = colorVal;
+          hasRichFormatting = true;
+        }
+        const shdEl = getFirstDirectChild(rPr, 'shd');
+        const fillVal = (shdEl?.getAttributeNS(W_NS, 'fill') || shdEl?.getAttribute('w:fill') || '').toUpperCase();
+        if (/^[0-9A-F]{6}$/.test(fillVal) && fillVal !== 'FFFFFF' && fillVal !== '000000') {
+          run.highlightHex = fillVal;
+          hasRichFormatting = true;
+        }
+      }
+      runs.push(run);
+    };
+
+    for (const ch of directChildren) {
+      if (ch.localName === 'r') {
+        collectRun(ch);
+      } else if (ch.localName === 'hyperlink') {
+        for (const hr of getDirectChildren(ch, 'r')) collectRun(hr);
+      }
+    }
+
+    const fullLine = runs.map((r) => r.text).join('');
+    if (!fullLine.trim()) {
+      if (blocks.length > 0) blocks.push({ type: 'paragraph', runs: [] });
+      continue;
+    }
+
+    // Detect bullet or numbered list prefixes (from Word numPr OR our exporter's hanging-indent bullets/numbers)
+    const indEl = pPr ? getFirstDirectChild(pPr, 'ind') : null;
+    const indLeft = Number(indEl?.getAttributeNS(W_NS, 'left') || indEl?.getAttribute('w:left') || '0');
+    const indHang = Number(indEl?.getAttributeNS(W_NS, 'hanging') || indEl?.getAttribute('w:hanging') || '0');
+
+    const bulletGlyphMatch = fullLine.match(/^([•◦▪–])\s{1,3}(.*)$/);
+    const numPrefixMatch = indHang > 0 ? fullLine.match(/^(\d+|[a-z])\.\s{1,3}(.*)$/) : null;
+
+    if (hasNumPr || (indHang > 0 && bulletGlyphMatch)) {
+      hasRichFormatting = true;
+      numCounter = 0;
+      const lvl = indLeft > 500 ? Math.min(3, Math.round((indLeft - 360) / 300)) : 0;
+      // Strip the synthetic leading glyph run if it was our exporter's "•  " prefix
+      const cleanedRuns = [...runs];
+      if (bulletGlyphMatch && cleanedRuns[0] && /^[•◦▪–]\s+$/.test(cleanedRuns[0].text)) {
+        cleanedRuns.shift();
+      } else if (bulletGlyphMatch && cleanedRuns[0]) {
+        cleanedRuns[0] = { ...cleanedRuns[0], text: cleanedRuns[0].text.replace(/^[•◦▪–]\s+/, '') };
+      }
+      blocks.push({ type: 'bullet', level: Math.max(0, lvl), align, runs: cleanedRuns });
+      continue;
+    }
+
+    if (numPrefixMatch) {
+      hasRichFormatting = true;
+      numCounter++;
+      const lvl = indLeft > 550 ? Math.min(3, Math.round((indLeft - 420) / 300)) : 0;
+      const cleanedRuns = [...runs];
+      if (cleanedRuns[0] && /^(?:\d+|[a-z])\.\s+$/.test(cleanedRuns[0].text)) {
+        cleanedRuns.shift();
+      } else if (cleanedRuns[0]) {
+        cleanedRuns[0] = { ...cleanedRuns[0], text: cleanedRuns[0].text.replace(/^(?:\d+|[a-z])\.\s+/, '') };
+      }
+      blocks.push({ type: 'numbered', level: Math.max(0, lvl), orderIndex: numCounter, align, runs: cleanedRuns });
+      continue;
+    }
+
+    numCounter = 0;
+    if (isBlockquote) {
+      hasRichFormatting = true;
+      blocks.push({ type: 'blockquote', align, runs });
+    } else {
+      blocks.push({ type: 'paragraph', align, runs });
+    }
+  }
+
+  // Trim trailing empty blocks
+  while (
+    blocks.length > 0 &&
+    blocks[blocks.length - 1].type === 'paragraph' &&
+    blocks[blocks.length - 1].runs.every((r) => !r.text.trim())
+  ) {
+    blocks.pop();
+  }
+
+  if (blocks.length === 0) return '';
+  if (!hasRichFormatting) {
+    return blocks
+      .map((b) => b.runs.map((r) => r.text).join('').replace(/\s+$/g, ''))
+      .join('\n')
+      .trim();
+  }
+  return blocksToSafeHtml(blocks);
+}
+
 function extractTxbxContentText(txbxContent: Element): string {
   const ps = getDirectChildren(txbxContent, 'p');
   if (ps.length === 0) return cleanText(getParagraphDirectText(txbxContent)).trim();
-  const lines = ps.map((p) => getParagraphWithListPrefix(p));
-  return lines.join('\n').trim();
+  return extractRichNarrativeFromParagraphs(ps);
 }
 
 /**
@@ -1669,7 +1852,9 @@ export async function importReportFromDocxBytes(
         const rows = getDirectChildren(el, 'tr');
         const cell = getRowCells(rows[0])[0];
         if (cell) {
-          const cellText = getCellText(cell);
+          const cellPs = getDirectChildren(cell, 'p');
+          const cellText =
+            cellPs.length > 0 ? extractRichNarrativeFromParagraphs(cellPs) : getCellText(cell);
           if (cellText && !isTemplateHintLine(cellText)) {
             appendNarrative(activeNarrativeField, cellText);
           }

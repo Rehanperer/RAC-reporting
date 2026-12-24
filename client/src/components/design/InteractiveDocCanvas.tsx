@@ -13,6 +13,12 @@ import {
 } from '../../../../shared/types';
 import type { SectionId } from '../form/FormSections';
 import type { DesignSelection } from './selectionTypes';
+import {
+  canonicalizeRichValue,
+  hasRichContent,
+  richTextToPlainText,
+  richTextToSafeHtml,
+} from '../../../../shared/richText';
 
 interface InteractiveDocCanvasProps {
   report: ReportData;
@@ -42,7 +48,7 @@ function uid(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
 }
 
-/** Auto-resizing seamless Word-like inline textarea */
+/** Seamless Word-like rich inline contentEditable box on the white page */
 const InlineDocTextarea: React.FC<{
   value: string;
   placeholder?: string;
@@ -50,24 +56,47 @@ const InlineDocTextarea: React.FC<{
   style?: React.CSSProperties;
   minHeight?: number;
 }> = ({ value, placeholder, onChange, style, minHeight = 72 }) => {
-  const ref = useRef<HTMLTextAreaElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  const lastEmittedRef = useRef<string>(value);
+
   useEffect(() => {
-    if (ref.current) {
-      ref.current.style.height = 'auto';
-      ref.current.style.height = `${Math.max(minHeight, ref.current.scrollHeight)}px`;
+    const el = ref.current;
+    if (!el) return;
+    if (value !== lastEmittedRef.current) {
+      el.innerHTML = richTextToSafeHtml(value);
+      lastEmittedRef.current = value;
     }
-  }, [value, minHeight]);
+  }, [value]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.innerHTML = richTextToSafeHtml(value);
+    lastEmittedRef.current = value;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const syncUp = () => {
+    const el = ref.current;
+    if (!el) return;
+    const canonical = canonicalizeRichValue(el.innerHTML);
+    if (canonical !== lastEmittedRef.current) {
+      lastEmittedRef.current = canonical;
+      onChange(canonical);
+    }
+  };
 
   return (
-    <textarea
+    <div
       ref={ref}
-      className="doc-inline-textarea"
-      value={value}
-      placeholder={placeholder}
-      rows={2}
+      className="doc-inline-textarea rich-doc-view"
+      contentEditable
+      suppressContentEditableWarning
+      data-placeholder={placeholder || ''}
       onClick={(e) => e.stopPropagation()}
-      onChange={(e) => onChange(e.target.value)}
-      style={{ minHeight, ...style }}
+      onInput={syncUp}
+      onBlur={syncUp}
+      style={{ minHeight, whiteSpace: 'normal', ...style }}
     />
   );
 };
@@ -1355,7 +1384,11 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
           <div style={{ marginTop: 10 }}>
             <strong>Overall Description:</strong>
             <InlineDocTextarea
-              value={report.annualSummary.shortDescription || report.projectDescription.slice(0, 400)}
+              value={
+                hasRichContent(report.annualSummary.shortDescription)
+                  ? report.annualSummary.shortDescription
+                  : richTextToPlainText(report.projectDescription).slice(0, 400)
+              }
               placeholder="Overall description of the project (small paragraph)..."
               minHeight={68}
               onChange={(v) => onUpdateReport((p) => ({ ...p, annualSummary: { ...p.annualSummary, shortDescription: v } }))}

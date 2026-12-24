@@ -5,8 +5,10 @@ import {
   type ReportData,
   type TemplateMetadata,
 } from '../../../../shared/types';
+import { hasRichContent, richTextToPlainText } from '../../../../shared/richText';
 import { renderAccuratePreview, type PreviewRenderResponse } from '../../api/client';
 import type { SectionId } from '../form/FormSections';
+import { RichTextView } from '../ui/RichTextEditor';
 
 interface PreviewPaneProps {
   report: ReportData;
@@ -484,43 +486,54 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
                   : 'Section 02: Description'}
               </h3>
               <div style={{ fontWeight: 700, marginBottom: 4 }}>Project Description *</div>
-              <div style={boxStyle}>{report.projectDescription}</div>
+              <RichTextView value={report.projectDescription} style={boxStyle} />
               <div style={{ fontWeight: 700, marginBottom: 4 }}>1. Focus Area 1 *</div>
-              <div style={boxStyle}>{report.focusArea1}</div>
-              {report.focusArea2 && (
+              <RichTextView value={report.focusArea1} style={boxStyle} />
+              {hasRichContent(report.focusArea2) && (
                 <>
                   <div style={{ fontWeight: 700, marginBottom: 4 }}>2. Focus Area 2</div>
-                  <div style={boxStyle}>{report.focusArea2}</div>
+                  <RichTextView value={report.focusArea2} style={boxStyle} />
                 </>
               )}
-              {report.focusArea3 && (
+              {hasRichContent(report.focusArea3) && (
                 <>
                   <div style={{ fontWeight: 700, marginBottom: 4 }}>3. Focus Area 3</div>
-                  <div style={boxStyle}>{report.focusArea3}</div>
+                  <RichTextView value={report.focusArea3} style={boxStyle} />
                 </>
               )}
               <div style={{ fontWeight: 700, marginBottom: 4 }}>Overall Goals and Takeaways *</div>
-              <div style={boxStyle}>{report.overallGoalsAndTakeaways}</div>
+              <RichTextView value={report.overallGoalsAndTakeaways} style={boxStyle} />
               <div style={{ fontWeight: 700, marginBottom: 4 }}>Objectives & How Met *</div>
               <div style={boxStyle}>
                 {[
-                  report.objective1 && `1. ${report.objective1} → ${report.howObjective1Met}`,
-                  report.objective2 && `2. ${report.objective2} → ${report.howObjective2Met}`,
-                  report.objective3 && `3. ${report.objective3} → ${report.howObjective3Met}`,
+                  { n: 1, obj: report.objective1, met: report.howObjective1Met },
+                  { n: 2, obj: report.objective2, met: report.howObjective2Met },
+                  { n: 3, obj: report.objective3, met: report.howObjective3Met },
                 ]
-                  .filter(Boolean)
-                  .join('\n\n')}
+                  .filter((x) => hasRichContent(x.obj) || hasRichContent(x.met))
+                  .map((x) => (
+                    <div key={x.n} style={{ marginBottom: 8 }}>
+                      <div style={{ fontWeight: 600 }}>Objective {x.n}:</div>
+                      <RichTextView value={x.obj} style={{ marginBottom: 3 }} />
+                      {hasRichContent(x.met) && (
+                        <>
+                          <div style={{ fontWeight: 600, fontSize: 11.5, color: '#475569' }}>How met:</div>
+                          <RichTextView value={x.met} />
+                        </>
+                      )}
+                    </div>
+                  ))}
               </div>
               <div style={{ fontWeight: 700, marginBottom: 4 }}>Selected SDGs ({totals.sdgsMetCount})</div>
               <div style={{ fontSize: 12, marginBottom: 10 }}>{totals.sdgsMetSummary || 'None selected'}</div>
               <div style={{ fontWeight: 700, marginBottom: 4 }}>Rotary Focus Areas</div>
-              <div style={{ fontSize: 12, marginBottom: report.otherGoals.trim() ? 10 : 0 }}>
+              <div style={{ fontSize: 12, marginBottom: hasRichContent(report.otherGoals) ? 10 : 0 }}>
                 {report.rotaryFocusAreas.filter(Boolean).join(' • ') || 'None selected'}
               </div>
-              {report.otherGoals.trim() && (
+              {hasRichContent(report.otherGoals) && (
                 <>
                   <div style={{ fontWeight: 700, marginBottom: 4 }}>Other Goals</div>
-                  <div style={boxStyle}>{report.otherGoals}</div>
+                  <RichTextView value={report.otherGoals} style={boxStyle} />
                 </>
               )}
             </div>
@@ -662,7 +675,7 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
               {renderPageHeader()}
               <h3 style={sectionHeadingStyle}>Section 05: Planning</h3>
               <div style={{ fontWeight: 700, marginBottom: 4 }}>Project Planning *</div>
-              <div style={boxStyle}>{report.projectPlanning}</div>
+              <RichTextView value={report.projectPlanning} style={boxStyle} />
               <div style={{ fontWeight: 700, marginBottom: 4 }}>Public Relations Plan *</div>
               <ol style={{ margin: '0 0 14px 20px', padding: 0, fontSize: 12.5 }}>
                 {report.prPlanTimeline.filter(Boolean).map((p, i) => (
@@ -731,11 +744,11 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
               {renderPageHeader()}
               <h3 style={sectionHeadingStyle}>Section 07: Outcomes & Scope</h3>
               <div style={{ fontWeight: 700, marginBottom: 4 }}>Project Outcomes: Short term</div>
-              <div style={boxStyle}>{report.shortTermOutcomes}</div>
+              <RichTextView value={report.shortTermOutcomes} style={boxStyle} />
               <div style={{ fontWeight: 700, marginBottom: 4 }}>Project Outcomes: Long term</div>
-              <div style={boxStyle}>{report.longTermOutcomes}</div>
+              <RichTextView value={report.longTermOutcomes} style={boxStyle} />
               <div style={{ fontWeight: 700, marginBottom: 4 }}>Scope for Improvement</div>
-              <div style={boxStyle}>{report.scopeForImprovement}</div>
+              <RichTextView value={report.scopeForImprovement} style={boxStyle} />
             </div>
 
             {/* PAGE 9: SECTION 08 */}
@@ -817,11 +830,15 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
                 </div>
                 <div style={{ marginTop: 10 }}>
                   <strong>Overall Description:</strong>
-                  <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', wordBreak: 'break-word', marginTop: 4 }}>
-                    {report.annualSummary.shortDescription.trim() ||
-                      report.projectDescription.trim().slice(0, 400) ||
-                      '—'}
-                  </div>
+                  <RichTextView
+                    value={
+                      hasRichContent(report.annualSummary.shortDescription)
+                        ? report.annualSummary.shortDescription
+                        : richTextToPlainText(report.projectDescription).slice(0, 400)
+                    }
+                    emptyFallback="—"
+                    style={{ overflowWrap: 'anywhere', wordBreak: 'break-word', marginTop: 4 }}
+                  />
                 </div>
               </div>
             </div>

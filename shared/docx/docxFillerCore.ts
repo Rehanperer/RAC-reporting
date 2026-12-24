@@ -7,6 +7,7 @@ import {
   type PageBreakKey,
   type ReportData,
 } from '../types.js';
+import { hasRichContent, richTextToPlainText } from '../richText.js';
 import {
   DEFAULT_CONTENT_WIDTH_TWIPS,
   MC_NS,
@@ -668,7 +669,7 @@ export async function generateFilledDocxFromBytes(
         otherGoalsP.removeChild(r);
       }
     }
-    if (report.otherGoals.trim()) {
+    if (hasRichContent(report.otherGoals)) {
       setKeepNext(doc, otherGoalsP);
       const otherPs = buildTextParagraphs(doc, report.otherGoals, {
         fontFamily: bodyFont || 'Montserrat',
@@ -1016,9 +1017,9 @@ export async function generateFilledDocxFromBytes(
       report.annualSummary.totalVolunteerHoursOverride ?? String(totals.totalVolunteerHours);
     const sdgsText =
       report.annualSummary.sdgsMetOverride ?? (totals.sdgsMetSummary || 'None selected');
-    const shortDesc =
-      report.annualSummary.shortDescription.trim() ||
-      report.projectDescription.trim().slice(0, 400);
+    const shortDesc = hasRichContent(report.annualSummary.shortDescription)
+      ? report.annualSummary.shortDescription.trim()
+      : richTextToPlainText(report.projectDescription).trim().slice(0, 400);
 
     const summaryEntries: Array<[string, string]> = [
       ['Project Chairs: ', chairsText],
