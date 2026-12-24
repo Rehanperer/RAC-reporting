@@ -53,33 +53,89 @@ function isJsonResponse(res: Response): boolean {
   return res.ok && ct.includes('application/json');
 }
 
+/**
+ * Word's Project_Report_Template.docx uses <a:srcRect l="9872" t="5256" r="13974" b="67862"/>
+ * on word/media/image3.png (a 3-variant logo sprite) so only the top magenta Rotaract logo is shown.
+ * Crops the sprite in-browser so Live Preview, Print/PDF & Design Mode match Microsoft Word exactly.
+ */
+async function cropTemplateLogoDataUrl(dataUrl: string): Promise<string> {
+  if (!dataUrl || typeof document === 'undefined') return dataUrl;
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Logo decode failed'));
+      el.src = dataUrl;
+    });
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+    // Only apply the 3-variant sprite crop when the image is the original square sprite (~1:1)
+    if (w < 100 || h < 100 || Math.abs(w - h) / Math.max(w, h) > 0.15) {
+      return dataUrl;
+    }
+    const sx = Math.round(w * 0.09872);
+    const sy = Math.round(h * 0.05256);
+    const sw = Math.round(w * (1 - 0.09872 - 0.13974));
+    const sh = Math.round(h * (1 - 0.05256 - 0.67862));
+    if (sw <= 20 || sh <= 20) return dataUrl;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = sw;
+    canvas.height = sh;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return dataUrl;
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+    return canvas.toDataURL('image/png');
+  } catch {
+    return dataUrl;
+  }
+}
+
 export async function fetchTemplateMetadata(): Promise<TemplateMetadata> {
   if (isCloudSyncEnabled()) {
     backendAvailable = false;
   }
+  let meta: TemplateMetadata | null = null;
+
   if (backendAvailable !== false) {
     try {
       const res = await fetch('/api/template/metadata');
       if (isJsonResponse(res)) {
-        const meta = (await res.json()) as TemplateMetadata;
+        meta = (await res.json()) as TemplateMetadata;
         backendAvailable = true;
         backendHasLibreOffice = Boolean(meta.capabilities?.libreOfficeAvailable);
-        return meta;
+      } else {
+        backendAvailable = false;
       }
-      backendAvailable = false;
     } catch {
       backendAvailable = false;
     }
   }
 
-  const [templateBytes, { parseTemplateMetadataFromBytes }] = await Promise.all([
-    loadStaticTemplateBytes(),
-    import('../../../shared/docx/templateParserCore'),
-  ]);
-  return parseTemplateMetadataFromBytes(templateBytes, {
-    libreOfficeAvailable: false,
-    pdftoppmAvailable: false,
-  });
+  if (!meta) {
+    const [templateBytes, { parseTemplateMetadataFromBytes }] = await Promise.all([
+      loadStaticTemplateBytes(),
+      import('../../../shared/docx/templateParserCore'),
+    ]);
+    meta = await parseTemplateMetadataFromBytes(templateBytes, {
+      libreOfficeAvailable: false,
+      pdftoppmAvailable: false,
+    });
+  }
+
+  if (meta.media?.coverLogoDataUrl) {
+    const croppedLogo = await cropTemplateLogoDataUrl(meta.media.coverLogoDataUrl);
+    meta = {
+      ...meta,
+      media: {
+        ...meta.media,
+        coverLogoDataUrl: croppedLogo,
+        headerLogoDataUrl: croppedLogo,
+      },
+    };
+  }
+
+  return meta;
 }
 
 async function urlToDataUrl(url: string): Promise<string> {

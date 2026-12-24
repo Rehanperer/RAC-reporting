@@ -21,6 +21,7 @@ import {
   Minimize2,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   ShieldCheck,
   PanelLeft,
   PanelRight,
@@ -31,6 +32,9 @@ import {
   User,
   HelpCircle,
   Keyboard,
+  MoreHorizontal,
+  Plus,
+  Sparkles,
 } from 'lucide-react';
 import {
   createDefaultClubDirectory,
@@ -209,6 +213,8 @@ export const App: React.FC = () => {
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [syncConflict, setSyncConflict] = useState<{ latestReport: ReportData } | null>(null);
   const [showMemberMenu, setShowMemberMenu] = useState(false);
+  const [showNewMenu, setShowNewMenu] = useState(false);
+  const [showToolsMenu, setShowToolsMenu] = useState(false);
   const [refreshingCloud, setRefreshingCloud] = useState(false);
 
   const [metadata, setMetadata] = useState<TemplateMetadata | null>(null);
@@ -273,6 +279,17 @@ export const App: React.FC = () => {
   const jsonImportRef = useRef<HTMLInputElement>(null);
   const sessionRef = useRef<SessionInfo | null>(session);
   sessionRef.current = session;
+
+  useEffect(() => {
+    if (!showNewMenu && !showToolsMenu && !showMemberMenu) return;
+    const closeAll = () => {
+      setShowNewMenu(false);
+      setShowToolsMenu(false);
+      setShowMemberMenu(false);
+    };
+    window.addEventListener('click', closeAll);
+    return () => window.removeEventListener('click', closeAll);
+  }, [showNewMenu, showToolsMenu, showMemberMenu]);
 
   useEffect(() => {
     return () => {
@@ -726,9 +743,11 @@ export const App: React.FC = () => {
           setShowAccurateModal(false);
           return;
         }
-        if (showMemberMenu) {
+        if (showMemberMenu || showNewMenu || showToolsMenu) {
           e.preventDefault();
           setShowMemberMenu(false);
+          setShowNewMenu(false);
+          setShowToolsMenu(false);
           return;
         }
         if (appMode === 'design' && designSelection) {
@@ -1014,8 +1033,10 @@ export const App: React.FC = () => {
     showHelpModal,
     showImportDocxModal,
     showMemberMenu,
+    showNewMenu,
     showReportsModal,
     showShortcutsModal,
+    showToolsMenu,
     tourStep,
   ]);
 
@@ -1381,35 +1402,128 @@ export const App: React.FC = () => {
     <>
     <TopActivityBar active={refreshingCloud || exporting || saveState === 'saving'} />
     <div className="app-shell">
-      {/* TOP BAR */}
-      <header className="topbar">
+      {/* TOP BAR — Clean Single-Row Studio Chrome */}
+      <header
+        className="topbar"
+        onClick={() => {
+          if (showNewMenu) setShowNewMenu(false);
+          if (showToolsMenu) setShowToolsMenu(false);
+          if (showMemberMenu) setShowMemberMenu(false);
+        }}
+      >
         <div className="topbar-left">
           {!isZenActive && (
             <button
               type="button"
               className="btn btn-sm btn-icon"
               onClick={() => setSidebarOpen((o) => !o)}
-              title={sidebarOpen ? 'Hide section sidebar' : 'Show section sidebar'}
+              title={sidebarOpen ? 'Hide section sidebar (Alt + L)' : 'Show section sidebar (Alt + L)'}
             >
               <PanelLeft size={15} />
             </button>
           )}
           <div className="brand">
             <span className="brand-dot" />
-            <span>Rotaract Report Studio</span>
+            <span className="brand-name">Rotaract Studio</span>
           </div>
+
+          <span className="topbar-divider" />
+
+          {/* Clear Project Switcher Dropdown */}
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-sm project-switcher-btn"
             data-tour="report-switcher"
             onClick={() => setShowReportsModal(true)}
-            title="Manage saved reports"
+            title={`Switch or manage all ${reports.length} club report(s) (Cmd/Ctrl + K)`}
           >
-            <FolderOpen size={14} />
-            <span style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <FolderOpen size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+            <span className="project-switcher-title">
               {activeReport.projectName || activeReport.title || 'Untitled Report'}
             </span>
+            <ChevronDown size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
           </button>
+
+          {/* Unmistakable "+ New" Project Action Menu */}
+          <div style={{ position: 'relative' }} onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="btn btn-sm btn-new-project"
+              onClick={() => {
+                setShowToolsMenu(false);
+                setShowMemberMenu(false);
+                setShowNewMenu((v) => !v);
+              }}
+              title="Start a new project report or import an existing Word (.docx) report"
+            >
+              <Plus size={14} />
+              <span>New</span>
+              <ChevronDown size={12} style={{ opacity: 0.75 }} />
+            </button>
+            {showNewMenu && (
+              <div className="member-menu-popover popover-left" style={{ minWidth: 248 }}>
+                <div className="member-menu-header">
+                  <div style={{ fontWeight: 600, fontSize: 12 }}>Create or Open Project</div>
+                </div>
+                <button
+                  type="button"
+                  className="member-menu-item"
+                  onClick={() => {
+                    setShowNewMenu(false);
+                    void handleCreateReport();
+                  }}
+                >
+                  <FilePlus2 size={14} style={{ color: 'var(--accent)' }} />
+                  <div className="menu-item-stack">
+                    <span>Blank Project Report</span>
+                    <small>Start fresh from official template</small>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className="member-menu-item"
+                  onClick={() => {
+                    setShowNewMenu(false);
+                    setShowImportDocxModal(true);
+                  }}
+                >
+                  <FileUp size={14} style={{ color: 'var(--accent)' }} />
+                  <div className="menu-item-stack">
+                    <span>Import Word Report (.docx)</span>
+                    <small>Load an existing finished report + photos</small>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className="member-menu-item"
+                  onClick={() => {
+                    setShowNewMenu(false);
+                    void handleLoadSampleReport(false);
+                  }}
+                >
+                  <Sparkles size={14} style={{ color: 'var(--warning)' }} />
+                  <div className="menu-item-stack">
+                    <span>Sample Practice Report</span>
+                    <small>Explore with pre-filled demo data</small>
+                  </div>
+                </button>
+                <div className="menu-divider" />
+                <button
+                  type="button"
+                  className="member-menu-item"
+                  onClick={() => {
+                    setShowNewMenu(false);
+                    setShowReportsModal(true);
+                  }}
+                >
+                  <FolderOpen size={14} />
+                  <span>All Club Reports ({reports.length})</span>
+                  <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>⌘K</kbd>
+                </button>
+              </div>
+            )}
+          </div>
+
           <span
             key={saveState}
             className={`pill-status${saveState === 'saved' ? ' just-saved' : ''}`}
@@ -1428,13 +1542,15 @@ export const App: React.FC = () => {
                 style={{ color: saveState === 'saved' ? 'var(--success)' : 'var(--warning)' }}
               />
             )}
-            {saveState === 'saved'
-              ? isCloudMode
-                ? 'Synced'
-                : 'Saved'
-              : saveState === 'error'
-                ? 'Sync Conflict'
-                : 'Saving...'}
+            <span className="hide-on-tight">
+              {saveState === 'saved'
+                ? isCloudMode
+                  ? 'Synced'
+                  : 'Saved'
+                : saveState === 'error'
+                  ? 'Conflict'
+                  : 'Saving...'}
+            </span>
           </span>
 
           {/* Live Completion Progress Pill -> opens Smart Pre-Submission Audit */}
@@ -1443,7 +1559,7 @@ export const App: React.FC = () => {
             className={`readiness-pill${isFullyReady ? ' is-ready' : ''}`}
             data-tour="btn-readiness"
             onClick={() => setAuditModalState({ open: true, fromExport: false })}
-            title="Open Smart Pre-Submission Audit"
+            title="Open Smart Pre-Submission Audit (Alt + A)"
           >
             <ShieldCheck
               size={13}
@@ -1455,7 +1571,7 @@ export const App: React.FC = () => {
               }}
             />
             <span>{audit.completionPct}%</span>
-            <span className="readiness-bar">
+            <span className="readiness-bar hide-on-tight">
               <span
                 className="readiness-bar-fill"
                 style={{
@@ -1477,7 +1593,7 @@ export const App: React.FC = () => {
               className={appMode === 'data' ? 'active' : ''}
               onClick={() => setAppMode('data')}
             >
-              <FileEdit size={14} /> Data Entry
+              <FileEdit size={13.5} /> Data Entry
             </button>
             <button
               type="button"
@@ -1488,7 +1604,7 @@ export const App: React.FC = () => {
                 setAppMode('design');
               }}
             >
-              <Palette size={14} /> Design Mode {activeReport.design.enabled ? '•' : ''}
+              <Palette size={13.5} /> Design Mode {activeReport.design.enabled ? '•' : ''}
             </button>
           </div>
         </div>
@@ -1496,28 +1612,12 @@ export const App: React.FC = () => {
         <div className="topbar-right">
           <button
             type="button"
-            className="btn btn-sm btn-icon"
-            onClick={() => setShowShortcutsModal(true)}
-            title="Keyboard Shortcuts (Cmd/Ctrl + / or ?)"
-          >
-            <Keyboard size={14} />
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setShowHelpModal(true)}
-            title="Interactive Tour, Quick Start Guide & Sample Report"
-          >
-            <HelpCircle size={14} /> Guide
-          </button>
-          <button
-            type="button"
             className="btn btn-sm"
             data-tour="btn-directory"
             onClick={() => setShowDirectoryModal(true)}
-            title="Saved Club Members, Rotaract Clubs & Frequent Partners"
+            title="Saved Club Members, Rotaract Clubs & Frequent Partners (Alt + U)"
           >
-            <Users size={14} /> Directory
+            <Users size={14} /> <span className="hide-on-tight">Directory</span>
           </button>
           {appMode === 'data' && (
             <>
@@ -1528,14 +1628,14 @@ export const App: React.FC = () => {
                 title="Focus / Zen Writing Mode (Cmd/Ctrl + \\)"
               >
                 {focusMode ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-                {focusMode ? 'Exit Focus' : 'Focus'}
+                <span className="hide-on-tight">{focusMode ? 'Exit Focus' : 'Focus'}</span>
               </button>
               {!focusMode && (
                 <button
                   type="button"
                   className={`btn btn-sm btn-icon ${previewOpen ? '' : 'btn-primary'}`}
                   onClick={() => setPreviewOpen((p) => !p)}
-                  title={previewOpen ? 'Hide preview pane' : 'Show preview pane'}
+                  title={previewOpen ? 'Hide viewer pane (Alt + R)' : 'Show viewer pane (Alt + R)'}
                 >
                   <PanelRight size={15} />
                 </button>
@@ -1547,55 +1647,123 @@ export const App: React.FC = () => {
               type="button"
               className={`btn btn-sm btn-icon ${inspectorOpen ? '' : 'btn-primary'}`}
               onClick={() => setInspectorOpen((o) => !o)}
-              title={inspectorOpen ? 'Hide design inspector' : 'Show design inspector'}
+              title={inspectorOpen ? 'Hide design inspector (Alt + R)' : 'Show design inspector (Alt + R)'}
             >
               <PanelRight size={15} />
             </button>
           )}
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setShowImportDocxModal(true)}
-            title="Import an existing Word report (.docx) — Cmd/Ctrl + Shift + I"
-          >
-            <FileUp size={14} /> Import
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={handlePrintPdf}
-            title="Print or Save as PDF (Cmd/Ctrl + P)"
-          >
-            <Printer size={14} /> PDF
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-icon"
-            onClick={handleExportJson}
-            title="Export report data as JSON"
-          >
-            <FileJson size={14} />
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-icon"
-            onClick={cycleTheme}
-            title={`Theme: ${preference} (click to switch)`}
-          >
-            {preference === 'light' ? <Sun size={15} /> : preference === 'dark' ? <Moon size={15} /> : <Monitor size={15} />}
-          </button>
+
+          {/* Clean Overflow Tools & Utilities Menu */}
+          <div style={{ position: 'relative' }} onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className={`btn btn-sm btn-icon${showToolsMenu ? ' btn-primary' : ''}`}
+              onClick={() => {
+                setShowNewMenu(false);
+                setShowMemberMenu(false);
+                setShowToolsMenu((v) => !v);
+              }}
+              title="More tools: Import DOCX, Print/PDF, JSON, Guide, Shortcuts & Theme"
+            >
+              <MoreHorizontal size={15} />
+            </button>
+            {showToolsMenu && (
+              <div className="member-menu-popover" style={{ minWidth: 236 }}>
+                <div className="member-menu-header">
+                  <div style={{ fontWeight: 600, fontSize: 11.5, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    Files &amp; Export
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="member-menu-item"
+                  onClick={() => {
+                    setShowToolsMenu(false);
+                    setShowImportDocxModal(true);
+                  }}
+                >
+                  <FileUp size={13.5} style={{ color: 'var(--accent)' }} />
+                  <span>Import Word (.docx)</span>
+                  <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>⌘⇧I</kbd>
+                </button>
+                <button
+                  type="button"
+                  className="member-menu-item"
+                  onClick={() => {
+                    setShowToolsMenu(false);
+                    handlePrintPdf();
+                  }}
+                >
+                  <Printer size={13.5} />
+                  <span>Print / Save as PDF</span>
+                  <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>⌘P</kbd>
+                </button>
+                <button
+                  type="button"
+                  className="member-menu-item"
+                  onClick={() => {
+                    setShowToolsMenu(false);
+                    handleExportJson();
+                  }}
+                >
+                  <FileJson size={13.5} />
+                  <span>Export JSON Backup</span>
+                  <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>⌘⇧E</kbd>
+                </button>
+                <div className="menu-divider" />
+                <button
+                  type="button"
+                  className="member-menu-item"
+                  onClick={() => {
+                    setShowToolsMenu(false);
+                    setShowHelpModal(true);
+                  }}
+                >
+                  <HelpCircle size={13.5} />
+                  <span>Interactive Guide &amp; Tour</span>
+                </button>
+                <button
+                  type="button"
+                  className="member-menu-item"
+                  onClick={() => {
+                    setShowToolsMenu(false);
+                    setShowShortcutsModal(true);
+                  }}
+                >
+                  <Keyboard size={13.5} />
+                  <span>Keyboard Shortcuts</span>
+                  <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>⌘/</kbd>
+                </button>
+                <button
+                  type="button"
+                  className="member-menu-item"
+                  onClick={() => cycleTheme()}
+                >
+                  {preference === 'light' ? <Sun size={13.5} /> : preference === 'dark' ? <Moon size={13.5} /> : <Monitor size={13.5} />}
+                  <span>Theme: <strong style={{ textTransform: 'capitalize' }}>{preference}</strong></span>
+                  <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>Alt+T</kbd>
+                </button>
+              </div>
+            )}
+          </div>
+
           {isCloudMode && (
-            <div style={{ position: 'relative' }}>
+            <div style={{ position: 'relative' }} onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => setShowMemberMenu((v) => !v)}
+                onClick={() => {
+                  setShowNewMenu(false);
+                  setShowToolsMenu(false);
+                  setShowMemberMenu((v) => !v);
+                }}
                 title={`Signed in as ${session.memberName}`}
               >
                 <User size={13} />
-                <span style={{ maxWidth: 100, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                <span className="hide-on-tight" style={{ maxWidth: 88, overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {session.memberName}
                 </span>
+                <ChevronDown size={12} style={{ opacity: 0.7 }} />
               </button>
               {showMemberMenu && (
                 <div className="member-menu-popover">
@@ -1632,6 +1800,7 @@ export const App: React.FC = () => {
               )}
             </div>
           )}
+
           <button
             type="button"
             className="btn btn-primary"
@@ -1641,7 +1810,7 @@ export const App: React.FC = () => {
             title="Export DOCX (Cmd/Ctrl + E)"
           >
             {exporting ? <Rocket size={15} /> : <Download size={15} />}
-            {exporting ? 'Launching...' : 'Export DOCX'}
+            <span>{exporting ? 'Launching...' : 'Export DOCX'}</span>
             {audit.mandatoryMissing + audit.qualityWarnings > 0 && (
               <span
                 style={{
@@ -2164,6 +2333,7 @@ export const App: React.FC = () => {
                 metadata={metadata}
                 activeSection={activeSection}
                 initialMode="accurate"
+                allowExpand={false}
               />
             </div>
           </div>
