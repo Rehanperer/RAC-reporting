@@ -28,6 +28,10 @@ export function useTheme() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', resolvedTheme);
     localStorage.setItem(STORAGE_KEY, preference);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', resolvedTheme === 'dark' ? '#0d0d0d' : '#f6f7f9');
+    }
   }, [preference, resolvedTheme]);
 
   return { preference, setPreference, resolvedTheme };

@@ -1,5 +1,5 @@
-import React from 'react';
-import { Plus, Trash2, RotateCcw, Users, AlertTriangle } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Plus, Trash2, RotateCcw, Users, AlertTriangle, Search } from 'lucide-react';
 import {
   computeReportTotals,
   parseNumericValue,
@@ -36,14 +36,14 @@ interface FormSectionProps {
   onChange: (updater: (prev: ReportData) => ReportData) => void;
 }
 
-const WordCount: React.FC<{ text: string }> = ({ text }) => {
-  const words = countWords(text);
+const WordCount: React.FC<{ text: string }> = React.memo(({ text }) => {
+  const words = useMemo(() => countWords(text), [text]);
   return (
     <span className="word-count-badge">
       {words} {words === 1 ? 'word' : 'words'}
     </span>
   );
-};
+});
 
 const CURRENCIES: CurrencyCode[] = ['LKR', 'USD', 'AUD', 'GBP', 'EUR', 'INR'];
 
@@ -51,7 +51,7 @@ function uid(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
-export const FormSections: React.FC<FormSectionProps> = ({
+const FormSectionsInner: React.FC<FormSectionProps> = ({
   section,
   report,
   metadata,
@@ -61,7 +61,29 @@ export const FormSections: React.FC<FormSectionProps> = ({
   onOpenDirectory,
   onChange,
 }) => {
-  const totals = computeReportTotals(report);
+  const [sdgQuery, setSdgQuery] = useState('');
+  const [sdgSelectedOnly, setSdgSelectedOnly] = useState(false);
+
+  const needsTotals =
+    section === 'sec02' || section === 'sec03' || section === 'sec04' || section === 'summary';
+  const totals = useMemo(
+    () =>
+      needsTotals
+        ? computeReportTotals(report)
+        : {
+            totalVolunteerHours: 0,
+            rotaractParticipants: 0,
+            dscParticipants: 0,
+            otherParticipants: 0,
+            totalParticipants: 0,
+            totalIncome: 0,
+            totalExpense: 0,
+            netBalance: 0,
+            sdgsMetCount: 0,
+            sdgsMetSummary: '',
+          },
+    [needsTotals, report]
+  );
 
   const setField = <K extends keyof ReportData>(key: K, value: ReportData[K]) => {
     onChange((prev) => ({ ...prev, [key]: value }));
@@ -429,12 +451,31 @@ export const FormSections: React.FC<FormSectionProps> = ({
                 Sustainable Development Goals <span className="req-star">*</span>
               </h2>
               <p className="card-subtitle">
-                Tip: Copy + Paste Section 2 (Project Description & Objectives) into ChatGPT to identify the relevant Sustainable Development Goals and sub-goals ({totals.sdgsMetCount} selected — hint is hidden on export).
+                {totals.sdgsMetCount} of 17 selected. Use search below or ask the AI Copilot to auto-pick exact UN SDG sub-goals.
               </p>
             </div>
           </div>
+          <div className="sdg-filter-bar">
+            <div className="sdg-search-wrap">
+              <Search size={14} className="sdg-search-icon" />
+              <input
+                className="input sdg-search-input"
+                type="search"
+                placeholder="Search SDGs (e.g. Climate, Education, 13)..."
+                value={sdgQuery}
+                onChange={(e) => setSdgQuery(e.target.value)}
+              />
+            </div>
+            <button
+              type="button"
+              className={`btn btn-sm${sdgSelectedOnly ? ' btn-primary' : ''}`}
+              onClick={() => setSdgSelectedOnly((v) => !v)}
+            >
+              Selected ({totals.sdgsMetCount})
+            </button>
+          </div>
           <div className="table-scroll" tabIndex={0} role="region" aria-label="Sustainable Development Goals">
-          <table className="data-table" style={{ minWidth: 500 }}>
+          <table className="data-table mobile-cards sdg-mobile-cards" style={{ minWidth: 500 }}>
             <thead>
               <tr>
                 <th style={{ width: 76 }}>SDG</th>
@@ -443,11 +484,23 @@ export const FormSections: React.FC<FormSectionProps> = ({
               </tr>
             </thead>
             <tbody>
-              {(metadata?.sdgs ?? []).map((sdg) => (
-                <tr key={sdg.number}>
-                  <td style={{ fontWeight: 600 }}>{sdg.label}</td>
-                  <td>{sdg.mainGoal}</td>
-                  <td>
+              {(metadata?.sdgs ?? [])
+                .filter((sdg) => {
+                  if (sdgSelectedOnly && !report.sdgSelections[sdg.number]) return false;
+                  const q = sdgQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    sdg.label.toLowerCase().includes(q) ||
+                    String(sdg.number) === q ||
+                    sdg.mainGoal.toLowerCase().includes(q) ||
+                    (report.sdgSelections[sdg.number] || '').toLowerCase().includes(q)
+                  );
+                })
+                .map((sdg) => (
+                <tr key={sdg.number} className={report.sdgSelections[sdg.number] ? 'sdg-row-selected' : ''}>
+                  <td data-label="SDG" style={{ fontWeight: 600 }}>{sdg.label}</td>
+                  <td data-label="Main Goal">{sdg.mainGoal}</td>
+                  <td data-label="Sub-Goal">
                     <select
                       className="select"
                       value={report.sdgSelections[sdg.number] || ''}
@@ -675,7 +728,7 @@ export const FormSections: React.FC<FormSectionProps> = ({
           )}
 
           <div className="table-scroll" tabIndex={0} role="region" aria-label="Project Committee">
-          <table className="data-table" style={{ minWidth: 460 }}>
+          <table className="data-table mobile-cards" style={{ minWidth: 460 }}>
             <thead>
               <tr>
                 <th>Name</th>
@@ -692,11 +745,12 @@ export const FormSections: React.FC<FormSectionProps> = ({
                 const badHours = nm.length > 0 && parseNumericValue(m.volunteerHours) <= 0;
                 return (
                 <tr key={m.id} className={isDup || missingRole || badHours ? 'row-issue-warn' : ''}>
-                  <td>
+                  <td data-label="Member Name">
                     <input
                       className={`input${isDup ? ' field-issue-warn' : ''}`}
                       list="dir-members-list"
                       title={isDup ? `Duplicate member name: "${nm}"` : undefined}
+                      placeholder="Member name"
                       value={m.name}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -713,9 +767,10 @@ export const FormSections: React.FC<FormSectionProps> = ({
                     />
                     {isDup && <span className="field-inline-warn">Duplicate name</span>}
                   </td>
-                  <td>
+                  <td data-label="Job Role">
                     <input
                       className={`input${missingRole ? ' field-issue-warn' : ''}`}
+                      placeholder="Role (e.g. Logistics)"
                       value={m.role}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -727,12 +782,14 @@ export const FormSections: React.FC<FormSectionProps> = ({
                     />
                     {missingRole && <span className="field-inline-warn">Missing role</span>}
                   </td>
-                  <td>
+                  <td data-label="Volunteer Hours">
                     <input
                       className={`input${badHours ? ' field-issue-warn' : ''}`}
                       type="number"
+                      inputMode="decimal"
                       min="0"
                       step="0.5"
+                      placeholder="0"
                       value={m.volunteerHours}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -744,7 +801,7 @@ export const FormSections: React.FC<FormSectionProps> = ({
                     />
                     {badHours && <span className="field-inline-warn">0 / blank hrs</span>}
                   </td>
-                  <td>
+                  <td className="mobile-card-action">
                     <button
                       type="button"
                       className="btn btn-icon btn-danger"
@@ -822,7 +879,7 @@ export const FormSections: React.FC<FormSectionProps> = ({
             </div>
           )}
           <div className="table-scroll" tabIndex={0} role="region" aria-label="Rotaract Club Attendance" style={{ marginBottom: 16 }}>
-          <table className="data-table" style={{ minWidth: 340 }}>
+          <table className="data-table mobile-cards" style={{ minWidth: 340 }}>
             <thead>
               <tr>
                 <th>Rotaract Club Name</th>
@@ -835,10 +892,11 @@ export const FormSections: React.FC<FormSectionProps> = ({
                 const missingCount = Boolean(r.clubName.trim() && !r.count.trim());
                 return (
                 <tr key={r.id} className={missingCount ? 'row-issue-warn' : ''}>
-                  <td>
+                  <td data-label="Rotaract Club">
                     <input
                       className="input"
                       list="dir-clubs-att-list"
+                      placeholder="Club name"
                       value={r.clubName}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -851,11 +909,13 @@ export const FormSections: React.FC<FormSectionProps> = ({
                       }}
                     />
                   </td>
-                  <td>
+                  <td data-label="Attendance Count">
                     <input
                       className={`input${missingCount ? ' field-issue-warn' : ''}`}
                       type="number"
+                      inputMode="numeric"
                       min="0"
+                      placeholder="0"
                       value={r.count}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -869,7 +929,7 @@ export const FormSections: React.FC<FormSectionProps> = ({
                     />
                     {missingCount && <span className="field-inline-warn">Enter count</span>}
                   </td>
-                  <td>
+                  <td className="mobile-card-action">
                     <button
                       type="button"
                       className="btn btn-icon btn-danger"
@@ -898,6 +958,7 @@ export const FormSections: React.FC<FormSectionProps> = ({
             <input
               className="input"
               type="number"
+              inputMode="numeric"
               min="0"
               value={report.dscAttendance}
               onChange={(e) => setField('dscAttendance', e.target.value)}
@@ -921,7 +982,7 @@ export const FormSections: React.FC<FormSectionProps> = ({
             </button>
           </div>
           <div className="table-scroll" tabIndex={0} role="region" aria-label="Other Project Attendance">
-          <table className="data-table" style={{ minWidth: 340 }}>
+          <table className="data-table mobile-cards" style={{ minWidth: 340 }}>
             <thead>
               <tr>
                 <th>Other Club / Organization</th>
@@ -932,9 +993,10 @@ export const FormSections: React.FC<FormSectionProps> = ({
             <tbody>
               {report.otherAttendance.map((r, idx) => (
                 <tr key={r.id}>
-                  <td>
+                  <td data-label="Organization / Group">
                     <input
                       className="input"
+                      placeholder="Organization or group"
                       value={r.clubName}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -947,11 +1009,13 @@ export const FormSections: React.FC<FormSectionProps> = ({
                       }}
                     />
                   </td>
-                  <td>
+                  <td data-label="Attendance Count">
                     <input
                       className="input"
                       type="number"
+                      inputMode="numeric"
                       min="0"
+                      placeholder="0"
                       value={r.count}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -964,7 +1028,7 @@ export const FormSections: React.FC<FormSectionProps> = ({
                       }}
                     />
                   </td>
-                  <td>
+                  <td className="mobile-card-action">
                     <button
                       type="button"
                       className="btn btn-icon btn-danger"
@@ -1058,7 +1122,7 @@ export const FormSections: React.FC<FormSectionProps> = ({
             </button>
           </div>
           <div className="table-scroll" tabIndex={0} role="region" aria-label="Incomes" style={{ marginBottom: 20 }}>
-          <table className="data-table" style={{ minWidth: 500 }}>
+          <table className="data-table mobile-cards" style={{ minWidth: 500 }}>
             <thead>
               <tr>
                 <th>What?</th>
@@ -1073,9 +1137,10 @@ export const FormSections: React.FC<FormSectionProps> = ({
                 const missAmt = Boolean(row.what.trim() && !row.amount.trim());
                 return (
                 <tr key={row.id} className={missWhat || missAmt ? 'row-issue-warn' : ''}>
-                  <td>
+                  <td data-label="Income Description">
                     <input
                       className={`input${missWhat ? ' field-issue-warn' : ''}`}
+                      placeholder="Source / item"
                       value={row.what}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -1087,7 +1152,7 @@ export const FormSections: React.FC<FormSectionProps> = ({
                     />
                     {missWhat && <span className="field-inline-warn">Missing description</span>}
                   </td>
-                  <td>
+                  <td data-label="Received Date">
                     <input
                       type="date"
                       className="input"
@@ -1101,11 +1166,13 @@ export const FormSections: React.FC<FormSectionProps> = ({
                       }}
                     />
                   </td>
-                  <td>
+                  <td data-label={`Amount (${report.currency})`}>
                     <input
                       className={`input${missAmt ? ' field-issue-warn' : ''}`}
                       type="number"
+                      inputMode="decimal"
                       step="0.01"
+                      placeholder="0.00"
                       value={row.amount}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -1117,7 +1184,7 @@ export const FormSections: React.FC<FormSectionProps> = ({
                     />
                     {missAmt && <span className="field-inline-warn">Missing amount</span>}
                   </td>
-                  <td>
+                  <td className="mobile-card-action">
                     <button
                       type="button"
                       className="btn btn-icon btn-danger"
@@ -1161,7 +1228,7 @@ export const FormSections: React.FC<FormSectionProps> = ({
             </button>
           </div>
           <div className="table-scroll" tabIndex={0} role="region" aria-label="Expenses">
-          <table className="data-table" style={{ minWidth: 500 }}>
+          <table className="data-table mobile-cards" style={{ minWidth: 500 }}>
             <thead>
               <tr>
                 <th>What?</th>
@@ -1176,9 +1243,10 @@ export const FormSections: React.FC<FormSectionProps> = ({
                 const missAmt = Boolean(row.what.trim() && !row.amount.trim());
                 return (
                 <tr key={row.id} className={missWhat || missAmt ? 'row-issue-warn' : ''}>
-                  <td>
+                  <td data-label="Expense Description">
                     <input
                       className={`input${missWhat ? ' field-issue-warn' : ''}`}
+                      placeholder="Expense item"
                       value={row.what}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -1190,7 +1258,7 @@ export const FormSections: React.FC<FormSectionProps> = ({
                     />
                     {missWhat && <span className="field-inline-warn">Missing description</span>}
                   </td>
-                  <td>
+                  <td data-label="Paid Date">
                     <input
                       type="date"
                       className="input"
@@ -1204,11 +1272,13 @@ export const FormSections: React.FC<FormSectionProps> = ({
                       }}
                     />
                   </td>
-                  <td>
+                  <td data-label={`Amount (${report.currency})`}>
                     <input
                       className={`input${missAmt ? ' field-issue-warn' : ''}`}
                       type="number"
+                      inputMode="decimal"
                       step="0.01"
+                      placeholder="0.00"
                       value={row.amount}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -1220,7 +1290,7 @@ export const FormSections: React.FC<FormSectionProps> = ({
                     />
                     {missAmt && <span className="field-inline-warn">Missing amount</span>}
                   </td>
-                  <td>
+                  <td className="mobile-card-action">
                     <button
                       type="button"
                       className="btn btn-icon btn-danger"
@@ -1361,7 +1431,7 @@ export const FormSections: React.FC<FormSectionProps> = ({
             </button>
           </div>
           <div className="table-scroll" tabIndex={0} role="region" aria-label="Public Relations Links">
-          <table className="data-table" style={{ minWidth: 540 }}>
+          <table className="data-table mobile-cards" style={{ minWidth: 540 }}>
             <thead>
               <tr>
                 <th>URL (Instagram / TikTok / Facebook etc.)</th>
@@ -1378,9 +1448,11 @@ export const FormSections: React.FC<FormSectionProps> = ({
                 const missPaid = u.length > 0 && !row.paid.trim();
                 return (
                 <tr key={row.id} className={badProto || missPhase || missPaid ? 'row-issue-warn' : ''}>
-                  <td>
+                  <td data-label="PR Link URL">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <input
+                        type="url"
+                        inputMode="url"
                         className={`input${badProto ? ' field-issue-warn' : ''}`}
                         placeholder="https://..."
                         value={row.url}
@@ -1398,7 +1470,7 @@ export const FormSections: React.FC<FormSectionProps> = ({
                     </div>
                     {badProto && <span className="field-inline-warn">Missing https:// prefix</span>}
                   </td>
-                  <td>
+                  <td data-label="Phase (Pre / During / Post)">
                     <select
                       className={`select${missPhase ? ' field-issue-warn' : ''}`}
                       value={row.phase}
@@ -1423,7 +1495,7 @@ export const FormSections: React.FC<FormSectionProps> = ({
                     </select>
                     {missPhase && <span className="field-inline-warn">Select phase</span>}
                   </td>
-                  <td>
+                  <td data-label="PR Paid">
                     <select
                       className={`select${missPaid ? ' field-issue-warn' : ''}`}
                       value={row.paid}
@@ -1448,7 +1520,7 @@ export const FormSections: React.FC<FormSectionProps> = ({
                     </select>
                     {missPaid && <span className="field-inline-warn">Select YES/NO</span>}
                   </td>
-                  <td>
+                  <td className="mobile-card-action">
                     <button
                       type="button"
                       className="btn btn-icon btn-danger"
@@ -1786,3 +1858,5 @@ export const FormSections: React.FC<FormSectionProps> = ({
 
   return null;
 };
+
+export const FormSections = React.memo(FormSectionsInner);

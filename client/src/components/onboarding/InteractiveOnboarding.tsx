@@ -156,7 +156,7 @@ export const OnboardingWelcomeModal: React.FC<OnboardingWelcomeModalProps> = ({
 }) => {
   return (
     <div className="modal-backdrop" style={{ zIndex: 170 }} onClick={onDismiss}>
-      <div className="modal-card onboarding-welcome-card" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card onboarding-welcome-card" style={{ overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
         <div className="onboarding-hero">
           <div className="onboarding-hero-icon">
             <Sparkles size={22} />
@@ -213,9 +213,9 @@ export const OnboardingWelcomeModal: React.FC<OnboardingWelcomeModalProps> = ({
           </button>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, paddingBottom: 8, flexWrap: 'wrap', gap: 8 }}>
           <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-            You can reopen this guide anytime from the <strong>? Guide</strong> button in the top bar.
+            You can reopen this guide anytime from <strong>Interactive Guide</strong> in the <strong>⋯</strong> menu.
           </span>
           <button
             type="button"

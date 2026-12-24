@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Upload,
   RotateCw,
@@ -10,6 +10,8 @@ import {
   Lock,
   Unlock,
   Plus,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import type {
   PhotoGroup,
@@ -204,9 +206,27 @@ export const PhotoSection: React.FC<PhotoSectionProps> = ({ report, onChange, on
     });
   };
 
-  // Free canvas drag / resize handlers
+  const [canvasScale, setCanvasScale] = useState<number>(1);
+  const canvasHostRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = canvasHostRef.current;
+    if (!el || report.photoLayoutMode !== 'free') return;
+    const update = () => {
+      const avail = el.clientWidth - 24;
+      if (avail > 60) {
+        setCanvasScale(Math.min(1, Math.max(0.45, avail / (CANVAS_W_IN * PX_PER_IN))));
+      }
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [report.photoLayoutMode]);
+
+  // Free canvas drag / resize handlers (Pointer Events: works seamlessly with touch & mouse)
   const startCanvasDrag = (
-    e: React.MouseEvent,
+    e: React.PointerEvent,
     photo: PhotoItem,
     mode: 'move' | 'resize'
   ) => {
@@ -223,11 +243,12 @@ export const PhotoSection: React.FC<PhotoSectionProps> = ({ report, onChange, on
     };
     const startX = e.clientX;
     const startY = e.clientY;
+    const effPxPerIn = PX_PER_IN * canvasScale;
     const aspect = photo.naturalWidth / Math.max(1, photo.naturalHeight);
 
-    const onMove = (ev: MouseEvent) => {
-      const dxIn = (ev.clientX - startX) / PX_PER_IN;
-      const dyIn = (ev.clientY - startY) / PX_PER_IN;
+    const onMove = (ev: PointerEvent) => {
+      const dxIn = (ev.clientX - startX) / effPxPerIn;
+      const dyIn = (ev.clientY - startY) / effPxPerIn;
       if (mode === 'move') {
         const nextX = snapVal(Math.max(0, Math.min(CANVAS_W_IN - fl.widthIn, fl.xIn + dxIn)), snapEnabled);
         const nextY = snapVal(Math.max(0, Math.min(CANVAS_H_IN - fl.heightIn, fl.yIn + dyIn)), snapEnabled);
@@ -250,12 +271,14 @@ export const PhotoSection: React.FC<PhotoSectionProps> = ({ report, onChange, on
     };
 
     const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
 
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const maxPageIdx = Math.max(
@@ -401,13 +424,14 @@ export const PhotoSection: React.FC<PhotoSectionProps> = ({ report, onChange, on
             </div>
 
             <div
+              ref={canvasHostRef}
               style={{
                 display: 'flex',
-                justifyContent: 'flex-start',
-                padding: 16,
+                justifyContent: 'center',
+                padding: 12,
                 background: 'var(--bg-canvas)',
                 borderRadius: 10,
-                overflow: 'auto',
+                overflow: 'hidden',
               }}
             >
               <div
@@ -415,16 +439,17 @@ export const PhotoSection: React.FC<PhotoSectionProps> = ({ report, onChange, on
                 style={{
                   margin: '0 auto',
                   flexShrink: 0,
-                  width: CANVAS_W_IN * PX_PER_IN,
-                  height: CANVAS_H_IN * PX_PER_IN,
+                  width: Math.round(CANVAS_W_IN * PX_PER_IN * canvasScale),
+                  height: Math.round(CANVAS_H_IN * PX_PER_IN * canvasScale),
                   background: '#ffffff',
                   border: '1px solid #9ca3af',
                   boxShadow: 'var(--shadow-page)',
                   position: 'relative',
+                  touchAction: 'none',
                   backgroundImage: snapEnabled
                     ? `linear-gradient(to right, rgba(99,102,241,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(99,102,241,0.08) 1px, transparent 1px)`
                     : undefined,
-                  backgroundSize: `${SNAP_IN * PX_PER_IN}px ${SNAP_IN * PX_PER_IN}px`,
+                  backgroundSize: `${SNAP_IN * PX_PER_IN * canvasScale}px ${SNAP_IN * PX_PER_IN * canvasScale}px`,
                 }}
               >
                 {pagePhotos.length === 0 && (
@@ -437,6 +462,8 @@ export const PhotoSection: React.FC<PhotoSectionProps> = ({ report, onChange, on
                       justifyContent: 'center',
                       color: '#6b7280',
                       fontSize: 13,
+                      padding: 16,
+                      textAlign: 'center',
                     }}
                   >
                     Assign photos below to Page {canvasPage + 1} to position them here.
@@ -452,20 +479,22 @@ export const PhotoSection: React.FC<PhotoSectionProps> = ({ report, onChange, on
                     zIndex: 1,
                   };
                   const isSel = selectedId === photo.id;
+                  const s = PX_PER_IN * canvasScale;
                   return (
                     <div
                       key={photo.id}
-                      onMouseDown={(e) => startCanvasDrag(e, photo, 'move')}
+                      onPointerDown={(e) => startCanvasDrag(e, photo, 'move')}
                       style={{
                         position: 'absolute',
-                        left: fl.xIn * PX_PER_IN,
-                        top: fl.yIn * PX_PER_IN,
-                        width: fl.widthIn * PX_PER_IN,
-                        height: fl.heightIn * PX_PER_IN,
+                        left: fl.xIn * s,
+                        top: fl.yIn * s,
+                        width: fl.widthIn * s,
+                        height: fl.heightIn * s,
                         zIndex: fl.zIndex,
                         border: isSel ? '2px solid #2b83f6' : '1px solid rgba(0,0,0,0.2)',
                         cursor: 'move',
                         userSelect: 'none',
+                        touchAction: 'none',
                         background: '#f9fafb',
                       }}
                     >
@@ -473,6 +502,7 @@ export const PhotoSection: React.FC<PhotoSectionProps> = ({ report, onChange, on
                         src={photo.dataUrl}
                         alt={photo.caption || photo.fileName}
                         draggable={false}
+                        decoding="async"
                         style={{ width: '100%', height: '100%', objectFit: 'fill', display: 'block' }}
                       />
                       <div
@@ -490,19 +520,9 @@ export const PhotoSection: React.FC<PhotoSectionProps> = ({ report, onChange, on
                         {fl.xIn.toFixed(2)}", {fl.yIn.toFixed(2)}" ({fl.widthIn.toFixed(2)}×{fl.heightIn.toFixed(2)}")
                       </div>
                       <div
-                        onMouseDown={(e) => startCanvasDrag(e, photo, 'resize')}
+                        onPointerDown={(e) => startCanvasDrag(e, photo, 'resize')}
                         title="Drag to resize"
-                        style={{
-                          position: 'absolute',
-                          right: -5,
-                          bottom: -5,
-                          width: 12,
-                          height: 12,
-                          background: '#2b83f6',
-                          border: '2px solid #fff',
-                          borderRadius: 3,
-                          cursor: 'nwse-resize',
-                        }}
+                        className="photo-canvas-handle"
                       />
                     </div>
                   );
@@ -526,18 +546,13 @@ export const PhotoSection: React.FC<PhotoSectionProps> = ({ report, onChange, on
                 setDraggedIdx(null);
               }}
             >
-              <GripVertical size={16} style={{ color: 'var(--text-muted)', cursor: 'grab', flexShrink: 0 }} />
+              <GripVertical size={16} className="photo-drag-grip" style={{ color: 'var(--text-muted)', cursor: 'grab', flexShrink: 0 }} />
               <img
                 src={photo.dataUrl}
                 alt={photo.fileName}
-                style={{
-                  width: 78,
-                  height: 60,
-                  objectFit: 'cover',
-                  borderRadius: 6,
-                  border: '1px solid var(--border)',
-                  flexShrink: 0,
-                }}
+                loading="lazy"
+                decoding="async"
+                className="photo-row-thumb"
               />
               <div className="photo-row-fields">
                 <input
@@ -587,7 +602,25 @@ export const PhotoSection: React.FC<PhotoSectionProps> = ({ report, onChange, on
                   </span>
                 )}
               </div>
-              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              <div className="photo-row-actions">
+                <button
+                  type="button"
+                  className="btn btn-icon btn-sm"
+                  title="Move photo up"
+                  disabled={idx === 0}
+                  onClick={() => reorderPhotos(idx, idx - 1)}
+                >
+                  <ArrowUp size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-icon btn-sm"
+                  title="Move photo down"
+                  disabled={idx === report.photos.length - 1}
+                  onClick={() => reorderPhotos(idx, idx + 1)}
+                >
+                  <ArrowDown size={14} />
+                </button>
                 <button
                   type="button"
                   className="btn btn-icon btn-sm"

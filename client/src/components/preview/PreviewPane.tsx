@@ -1004,6 +1004,8 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
                                 <img
                                   src={p.dataUrl}
                                   alt={p.caption || p.fileName}
+                                  loading="lazy"
+                                  decoding="async"
                                   style={{ maxWidth: '100%', maxHeight: 210, objectFit: 'contain', borderRadius: 3 }}
                                 />
                                 {p.caption && (
@@ -1088,10 +1090,10 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
 
   if (expandedModal) {
     return (
-      <div className="modal-backdrop" style={{ zIndex: 150, padding: 16 }} onClick={() => setExpandedModal(false)}>
+      <div className="modal-backdrop" style={{ zIndex: 150, padding: 12 }} onClick={() => setExpandedModal(false)}>
         <div
           className="modal-card"
-          style={{ maxWidth: 1080, width: '94vw', height: '92vh', overflow: 'hidden' }}
+          style={{ maxWidth: 1080, width: '96vw', height: '92dvh', overflow: 'hidden' }}
           onClick={(e) => e.stopPropagation()}
         >
           {viewerContent}

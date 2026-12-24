@@ -44,6 +44,7 @@ interface UiMessage {
 
 interface AiAssistantDrawerProps {
   open: boolean;
+  isMobileTab?: boolean;
   onClose: () => void;
   activeReport: ReportData;
   reports: ReportData[];
@@ -245,6 +246,7 @@ const MarkdownReply: React.FC<{ content: string }> = ({ content }) => {
 
 export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
   open,
+  isMobileTab = false,
   onClose,
   activeReport,
   reports,
@@ -268,10 +270,10 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    if (open) {
+    if (open && !isMobileTab) {
       window.setTimeout(() => inputRef.current?.focus(), 80);
     }
-  }, [open]);
+  }, [open, isMobileTab]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -418,7 +420,7 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
   const activeStyleSpec = WRITING_STYLES.find((s) => s.id === writingStyle) ?? WRITING_STYLES[0];
 
   return (
-    <aside className="ai-drawer" role="complementary" aria-label="Rotaract AI Copilot">
+    <aside className={`ai-drawer${isMobileTab ? ' mobile-tab-mode' : ''}`} role="complementary" aria-label="Rotaract AI Copilot">
       {/* Header */}
       <div className="ai-drawer-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>

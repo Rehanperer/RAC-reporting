@@ -55,6 +55,20 @@ export async function saveReport(report: ReportData): Promise<void> {
   await runTx(STORE_REPORTS, 'readwrite', (s) => s.put(report));
 }
 
+export async function saveReportsBatch(reports: ReportData[]): Promise<void> {
+  if (reports.length === 0) return;
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_REPORTS, 'readwrite');
+    const store = tx.objectStore(STORE_REPORTS);
+    for (const r of reports) {
+      store.put(r);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 export async function deleteReport(id: string): Promise<void> {
   await runTx(STORE_REPORTS, 'readwrite', (s) => s.delete(id));
 }

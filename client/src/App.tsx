@@ -35,6 +35,7 @@ import {
   MoreHorizontal,
   Plus,
   Sparkles,
+  Sliders,
 } from 'lucide-react';
 import {
   createDefaultClubDirectory,
@@ -62,10 +63,12 @@ import {
   loadClubDirectory,
   saveClubDirectory,
   saveReport,
+  saveReportsBatch,
   saveTemplatePreset,
   setMeta,
 } from './state/db';
 import { useTheme } from './state/useTheme';
+import { useViewportMode, useVirtualKeyboardOpen } from './hooks/useMobile';
 import { exportDocxFile, fetchTemplateMetadata } from './api/client';
 import {
   cloudDeleteReport,
@@ -91,14 +94,29 @@ import {
 } from './components/onboarding/InteractiveOnboarding';
 import { FormSections, type SectionId } from './components/form/FormSections';
 import type { DesignSelection } from './components/design/selectionTypes';
-import { PreviewPane } from './components/preview/PreviewPane';
-import { PrintSheet } from './components/print/PrintSheet';
+import {
+  MobileBottomNav,
+  MobileExportSheet,
+  MobileMoreSheet,
+  MobileNewSheet,
+  MobileSectionSheet,
+  MobileSectionStrip,
+  MobileTopBar,
+  type MobileTab,
+} from './components/mobile/MobileChrome';
 import {
   ExportRocketOverlay,
   TopActivityBar,
   WorkspaceLoader,
   type RocketLaunchState,
 } from './components/ui/MotionEffects';
+
+const PreviewPane = lazy(() =>
+  import('./components/preview/PreviewPane').then((m) => ({ default: m.PreviewPane }))
+);
+const PrintSheet = lazy(() =>
+  import('./components/print/PrintSheet').then((m) => ({ default: m.PrintSheet }))
+);
 
 const PhotoSection = lazy(() =>
   import('./components/photos/PhotoSection').then((m) => ({ default: m.PhotoSection }))
@@ -214,6 +232,12 @@ function newReportId(): string {
 
 export const App: React.FC = () => {
   const { preference, setPreference } = useTheme();
+  const { isMobile } = useViewportMode();
+  const mobileKeyboardOpen = useVirtualKeyboardOpen(isMobile);
+
+  const [mobileTab, setMobileTab] = useState<MobileTab>('write');
+  const [mobileSheet, setMobileSheet] = useState<'sections' | 'export' | 'new' | 'more' | null>(null);
+  const [isPrinting, setIsPrinting] = useState(false);
 
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [syncConflict, setSyncConflict] = useState<{ latestReport: ReportData } | null>(null);
@@ -236,6 +260,8 @@ export const App: React.FC = () => {
   const editorScrollRef = useRef<HTMLDivElement>(null);
   const directoryRef = useRef<ClubDirectory>(directory);
   directoryRef.current = directory;
+  const activeReportRef = useRef<ReportData | null>(activeReport);
+  activeReportRef.current = activeReport;
 
   // Design Mode undo/redo stacks & interactive canvas state
   const [designPast, setDesignPast] = useState<DesignConfig[]>([]);
@@ -379,9 +405,7 @@ export const App: React.FC = () => {
           await saveClubDirectory(syncedDir);
           setDirectory(syncedDir);
 
-          for (const rep of loadedReports) {
-            await saveReport(rep);
-          }
+          await saveReportsBatch(loadedReports);
 
           setReports(loadedReports);
           setSyncConflict(null);
@@ -517,6 +541,9 @@ export const App: React.FC = () => {
     setDesignActivePage(secId as Exclude<DesignPageKey, 'header'>);
     const sec = SECTIONS.find((s) => s.id === secId);
     setExpandedSections(sec?.subItems?.length ? { [secId]: true } : {});
+    if (editorScrollRef.current) {
+      editorScrollRef.current.scrollTo({ top: 0, behavior: 'auto' });
+    }
   }, []);
 
   const navigateToSubSection = useCallback(
@@ -627,9 +654,23 @@ export const App: React.FC = () => {
     }
   }, [activeReport, notify, updateActiveReport]);
 
+  useEffect(() => {
+    const onBeforePrint = () => setIsPrinting(true);
+    const onAfterPrint = () => setIsPrinting(false);
+    window.addEventListener('beforeprint', onBeforePrint);
+    window.addEventListener('afterprint', onAfterPrint);
+    return () => {
+      window.removeEventListener('beforeprint', onBeforePrint);
+      window.removeEventListener('afterprint', onAfterPrint);
+    };
+  }, []);
+
   const handlePrintPdf = useCallback(() => {
-    notify('Opening print dialog — choose "Save as PDF" with Background graphics enabled.');
-    window.setTimeout(() => window.print(), 120);
+    setIsPrinting(true);
+    notify('Preparing PDF print sheet — enable Background graphics for header & borders.');
+    window.setTimeout(() => {
+      window.print();
+    }, 220);
   }, [notify]);
 
   const performDocxExport = useCallback(async () => {
@@ -780,8 +821,8 @@ export const App: React.FC = () => {
             } else {
               notify('Cloud sync is active when signed into the Shared Club Workspace.');
             }
-          } else if (activeReport) {
-            void persistReport(activeReport).then(() =>
+          } else if (activeReportRef.current) {
+            void persistReport(activeReportRef.current).then(() =>
               notify(isCloudMode ? 'Synced to Shared Club Workspace.' : 'Saved locally to browser storage.')
             );
           }
@@ -910,7 +951,8 @@ export const App: React.FC = () => {
       }
 
       // Design Mode canvas navigation, zoom, delete & arrow-key nudging
-      if (appMode === 'design' && activeReport) {
+      const curReport = activeReportRef.current;
+      if (appMode === 'design' && curReport) {
         if (e.key === '+' || e.key === '=') {
           e.preventDefault();
           setDesignAutoFit(false);
@@ -931,7 +973,7 @@ export const App: React.FC = () => {
 
         if (designSelection && (e.key === 'Delete' || e.key === 'Backspace')) {
           e.preventDefault();
-          const d = activeReport.design;
+          const d = curReport.design;
           if (designSelection.kind === 'textBox') {
             handleUpdateDesign({
               ...d,
@@ -975,7 +1017,7 @@ export const App: React.FC = () => {
           const step = e.shiftKey ? 0.05 : 0.125;
           const dx = e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0;
           const dy = e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0;
-          const d = activeReport.design;
+          const d = curReport.design;
           if (designSelection.kind === 'textBox') {
             e.preventDefault();
             handleUpdateDesign({
@@ -1026,7 +1068,6 @@ export const App: React.FC = () => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    activeReport,
     activeSection,
     appMode,
     auditModalState.open,
@@ -1086,8 +1127,8 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('resize', onResize);
   }, [sidebarOpen, focusMode]);
 
-  // Splitter drag (dynamically clamped against viewport width so editor never crushes!)
-  const startSplitResize = (e: React.MouseEvent) => {
+  // Splitter drag (Pointer Events for touch + mouse, dynamically clamped against viewport width)
+  const startSplitResize = (e: React.PointerEvent) => {
     e.preventDefault();
     setDraggingSplit(true);
     const startX = e.clientX;
@@ -1097,17 +1138,19 @@ export const App: React.FC = () => {
     const minEditor = vw < 960 ? 300 : 380;
     const maxPreview = Math.max(280, Math.min(820, vw - sideW - minEditor));
 
-    const onMove = (ev: MouseEvent) => {
+    const onMove = (ev: PointerEvent) => {
       const delta = startX - ev.clientX;
       setPreviewWidth(Math.max(280, Math.min(maxPreview, startW + delta)));
     };
     const onUp = () => {
       setDraggingSplit(false);
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   // Auto-open Welcome onboarding once for first-time members after workspace loads
@@ -1431,16 +1474,122 @@ export const App: React.FC = () => {
   }
 
   const activeSecIdx = SECTIONS.findIndex((s) => s.id === activeSection);
-  const isZenActive = appMode === 'data' && focusMode;
+  const isZenActive = !isMobile && appMode === 'data' && focusMode;
   const isFullyReady =
     audit.mandatoryMissing === 0 && audit.qualityWarnings === 0 && audit.completionPct === 100;
   const renderReport = deferredReport ?? activeReport;
 
+  const handleSelectMobileTab = (tab: MobileTab) => {
+    setMobileSheet(null);
+    setMobileTab(tab);
+    if (tab === 'design') {
+      setFocusMode(false);
+      setAppMode('design');
+      setShowAiDrawer(false);
+    } else if (tab === 'ai') {
+      setShowAiDrawer(true);
+    } else {
+      setAppMode('data');
+      setShowAiDrawer(false);
+    }
+  };
+
+  const renderAiCopilot = (asMobileTab: boolean) => (
+    <Suspense fallback={<WorkspaceLoader label="Opening AI Copilot..." compact />}>
+      <AiAssistantDrawer
+        open
+        isMobileTab={asMobileTab}
+        onClose={() => {
+          setShowAiDrawer(false);
+          if (isMobile) setMobileTab('write');
+        }}
+        activeReport={activeReport}
+        reports={reports}
+        metadata={metadata}
+        directory={directory}
+        activeSection={activeSection}
+        appMode={appMode}
+        focusMode={focusMode}
+        memberName={session.memberName}
+        actionContext={{
+          activeReport,
+          reports,
+          metadata,
+          updateActiveReport,
+          handleUpdateDesign,
+          handleResetDesign,
+          selectSection: (secId) => {
+            selectSection(secId);
+            if (isMobile) setMobileTab('write');
+          },
+          setAppMode: (m) => {
+            setAppMode(m);
+            if (isMobile) setMobileTab(m === 'design' ? 'design' : 'write');
+          },
+          setFocusMode,
+          setTheme: setPreference,
+          switchToReport: handleSwitchReport,
+          createNewReport: handleCreateReport,
+          duplicateCurrentReport: () => handleDuplicateReport(activeReport),
+          exportDocx: (skipAudit) => {
+            if (skipAudit) void performDocxExport();
+            else handleExportClick();
+          },
+          exportPdf: handlePrintPdf,
+          exportJson: handleExportJson,
+          runAutoFix: handleAutoFix,
+          openModal: (modal) => {
+            if (modal === 'reports') setShowReportsModal(true);
+            else if (modal === 'import_docx') setShowImportDocxModal(true);
+            else if (modal === 'directory') setShowDirectoryModal(true);
+            else if (modal === 'audit') setAuditModalState({ open: true, fromExport: false });
+            else if (modal === 'shortcuts') setShowShortcutsModal(true);
+            else if (modal === 'guide') setShowHelpModal(true);
+            else if (modal === 'load_sample') void handleLoadSampleReport(false);
+          },
+        }}
+        onRestoreUndoSnapshot={(snap) => {
+          updateActiveReport(() => snap);
+          notify('Reverted AI changes.');
+        }}
+        onSessionExpired={handleSessionExpired}
+      />
+    </Suspense>
+  );
+
   return (
     <>
     <TopActivityBar active={refreshingCloud || exporting || saveState === 'saving'} />
-    <div className="app-shell">
-      {/* TOP BAR — Clean Single-Row Studio Chrome */}
+    <div className={`app-shell${isMobile ? ' is-mobile-shell' : ''}`}>
+      {/* TOP BAR — Mobile Slim Studio Header OR Desktop Single-Row Studio Chrome */}
+      {isMobile ? (
+        <>
+          <MobileTopBar
+            projectTitle={activeReport.projectName || activeReport.title || 'Untitled Report'}
+            reportsCount={reports.length}
+            isCloudMode={isCloudMode}
+            saveState={saveState}
+            refreshingCloud={refreshingCloud}
+            audit={audit}
+            onOpenReports={() => setShowReportsModal(true)}
+            onSyncCloud={() => void loadWorkspaceData('cloud', true)}
+            onOpenAudit={() => setAuditModalState({ open: true, fromExport: false })}
+            onOpenNewSheet={() => setMobileSheet('new')}
+            onOpenMoreSheet={() => setMobileSheet('more')}
+          />
+          {mobileTab === 'write' && (
+            <MobileSectionStrip
+              sections={SECTIONS}
+              activeSection={activeSection}
+              highlightedSubSection={highlightedSubSection}
+              audit={audit}
+              onSelectSection={selectSection}
+              onSelectSubSection={navigateToSubSection}
+              onOpenSectionSheet={() => setMobileSheet('sections')}
+            />
+          )}
+        </>
+      ) : (
       <header
         className="topbar"
         onClick={() => {
@@ -1886,13 +2035,16 @@ export const App: React.FC = () => {
           </button>
         </div>
       </header>
+      )}
 
       {/* MAIN WORKSPACE */}
       <div className="workspace">
-        {/* LEFT NAVIGATION (hidden in Focus / Zen mode or collapsed) */}
-        {!isZenActive && sidebarOpen && (() => {
+        {/* LEFT NAVIGATION (desktop & tablet only; phones use MobileSectionStrip + Section Bottom Sheet) */}
+        {!isMobile && !isZenActive && sidebarOpen && (() => {
           const openSubCount = Object.values(expandedSections).filter(Boolean).length;
           return (
+          <>
+          <div className="tablet-drawer-scrim" onClick={() => setSidebarOpen(false)} />
           <nav className="sidebar" data-tour="sidebar-nav">
             <div className="sidebar-scroll">
               <div className="sidebar-section-label sidebar-section-header">
@@ -2005,10 +2157,24 @@ export const App: React.FC = () => {
               </button>
             </div>
           </nav>
+          </>
           );
         })()}
 
-        {appMode === 'design' ? (
+        {isMobile && mobileTab === 'ai' ? (
+          <div className="mobile-tab-pane">{renderAiCopilot(true)}</div>
+        ) : isMobile && mobileTab === 'preview' ? (
+          <div className="mobile-tab-pane">
+            <Suspense fallback={<WorkspaceLoader label="Loading document viewer..." compact />}>
+              <PreviewPane
+                report={renderReport}
+                metadata={metadata}
+                activeSection={activeSection}
+                allowExpand={false}
+              />
+            </Suspense>
+          </div>
+        ) : (isMobile ? mobileTab === 'design' : appMode === 'design') ? (
           /* WORD-LIKE INTERACTIVE DESIGN MODE STUDIO (lazy-loaded) */
           <Suspense
             fallback={
@@ -2098,14 +2264,26 @@ export const App: React.FC = () => {
                 onComputedFitZoom={setDesignZoom}
               />
               {inspectorOpen && (
-                <DesignInspector
-                  design={activeReport.design}
-                  selection={designSelection}
-                  onUpdateDesign={handleUpdateDesign}
-                  onSelect={setDesignSelection}
-                  onClose={() => setInspectorOpen(false)}
-                  onNotify={notify}
-                />
+                <>
+                  <div className="tablet-drawer-scrim inspector-scrim" onClick={() => setInspectorOpen(false)} />
+                  <DesignInspector
+                    design={activeReport.design}
+                    selection={designSelection}
+                    onUpdateDesign={handleUpdateDesign}
+                    onSelect={setDesignSelection}
+                    onClose={() => setInspectorOpen(false)}
+                    onNotify={notify}
+                  />
+                </>
+              )}
+              {isMobile && !inspectorOpen && (
+                <button
+                  type="button"
+                  className="btn btn-primary mobile-design-fab"
+                  onClick={() => setInspectorOpen(true)}
+                >
+                  <Sliders size={15} /> Style &amp; Layout
+                </button>
               )}
             </div>
           </div>
@@ -2176,6 +2354,39 @@ export const App: React.FC = () => {
                     />
                   )}
 
+                  {isMobile && (
+                    <div className="mobile-section-stepper">
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={activeSecIdx <= 0}
+                        onClick={() => selectSection(SECTIONS[activeSecIdx - 1].id)}
+                      >
+                        <ChevronLeft size={15} />
+                        <span>{activeSecIdx > 0 ? SECTIONS[activeSecIdx - 1].label.replace(/^\d+\s+/, '') : 'Start'}</span>
+                      </button>
+                      {activeSecIdx < SECTIONS.length - 1 ? (
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          onClick={() => selectSection(SECTIONS[activeSecIdx + 1].id)}
+                        >
+                          <span>Next: {SECTIONS[activeSecIdx + 1].label.replace(/^\d+\s+/, '')}</span>
+                          <ChevronRight size={15} />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          onClick={() => setMobileSheet('export')}
+                        >
+                          <Download size={15} />
+                          <span>Review &amp; Export</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
                   {isZenActive && (
                     <div className="focus-stepper">
                       <button
@@ -2212,22 +2423,30 @@ export const App: React.FC = () => {
               </div>
             </main>
 
-            {!isZenActive && previewOpen && (
+            {!isMobile && !isZenActive && previewOpen && (
               <>
                 {/* RESIZABLE SPLITTER */}
                 <div
                   className={`splitter ${draggingSplit ? 'dragging' : ''}`}
-                  onMouseDown={startSplitResize}
+                  onPointerDown={startSplitResize}
                   title="Drag to resize preview"
                 />
 
-                {/* RIGHT PREVIEW PANE (receives deferredReport so typing stays 0ms-lag) */}
-                <PreviewPane
-                  report={renderReport}
-                  metadata={metadata}
-                  activeSection={activeSection}
-                  widthPx={previewWidth}
-                />
+                {/* RIGHT PREVIEW PANE (lazy-loaded & receives deferredReport so typing stays 0ms-lag) */}
+                <Suspense
+                  fallback={
+                    <aside className="preview-pane" style={{ width: previewWidth, justifyContent: 'center' }}>
+                      <WorkspaceLoader label="Loading live viewer..." compact />
+                    </aside>
+                  }
+                >
+                  <PreviewPane
+                    report={renderReport}
+                    metadata={metadata}
+                    activeSection={activeSection}
+                    widthPx={previewWidth}
+                  />
+                </Suspense>
               </>
             )}
           </>
@@ -2351,6 +2570,7 @@ export const App: React.FC = () => {
             exportTriggered={auditModalState.fromExport}
             onJumpToSection={(secId, subId) => {
               setAppMode('data');
+              if (isMobile) setMobileTab('write');
               navigateToSubSection(secId, subId);
             }}
             onAutoFix={handleAutoFix}
@@ -2378,7 +2598,7 @@ export const App: React.FC = () => {
         <div className="modal-backdrop" onClick={() => setShowAccurateModal(false)}>
           <div
             className="modal-card"
-            style={{ maxWidth: 960, height: '88vh' }}
+            style={{ maxWidth: 960, height: '88dvh' }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="modal-header">
@@ -2388,13 +2608,15 @@ export const App: React.FC = () => {
               </button>
             </div>
             <div style={{ flex: 1, display: 'flex', minHeight: 0, overflow: 'hidden' }}>
-              <PreviewPane
-                report={activeReport}
-                metadata={metadata}
-                activeSection={activeSection}
-                initialMode="accurate"
-                allowExpand={false}
-              />
+              <Suspense fallback={<WorkspaceLoader label="Rendering DOCX preview..." compact />}>
+                <PreviewPane
+                  report={activeReport}
+                  metadata={metadata}
+                  activeSection={activeSection}
+                  initialMode="accurate"
+                  allowExpand={false}
+                />
+              </Suspense>
             </div>
           </div>
         </div>
@@ -2449,63 +2671,84 @@ export const App: React.FC = () => {
         </Suspense>
       )}
 
-      {showAiDrawer && (
-        <Suspense fallback={null}>
-          <AiAssistantDrawer
-            open={showAiDrawer}
-            onClose={() => setShowAiDrawer(false)}
-            activeReport={activeReport}
-            reports={reports}
-            metadata={metadata}
-            directory={directory}
-            activeSection={activeSection}
-            appMode={appMode}
-            focusMode={focusMode}
-            memberName={session.memberName}
-            actionContext={{
-              activeReport,
-              reports,
-              metadata,
-              updateActiveReport,
-              handleUpdateDesign,
-              handleResetDesign,
-              selectSection,
-              setAppMode,
-              setFocusMode,
-              setTheme: setPreference,
-              switchToReport: handleSwitchReport,
-              createNewReport: handleCreateReport,
-              duplicateCurrentReport: () => handleDuplicateReport(activeReport),
-              exportDocx: (skipAudit) => {
-                if (skipAudit) void performDocxExport();
-                else handleExportClick();
-              },
-              exportPdf: handlePrintPdf,
-              exportJson: handleExportJson,
-              runAutoFix: handleAutoFix,
-              openModal: (modal) => {
-                if (modal === 'reports') setShowReportsModal(true);
-                else if (modal === 'import_docx') setShowImportDocxModal(true);
-                else if (modal === 'directory') setShowDirectoryModal(true);
-                else if (modal === 'audit') setAuditModalState({ open: true, fromExport: false });
-                else if (modal === 'shortcuts') setShowShortcutsModal(true);
-                else if (modal === 'guide') setShowHelpModal(true);
-                else if (modal === 'load_sample') void handleLoadSampleReport(false);
-              },
-            }}
-            onRestoreUndoSnapshot={(snap) => {
-              updateActiveReport(() => snap);
-              notify('Reverted AI changes.');
-            }}
-            onSessionExpired={handleSessionExpired}
+      {!isMobile && showAiDrawer && renderAiCopilot(false)}
+
+      {/* MOBILE BOTTOM NAVIGATION & SHEETS */}
+      {isMobile && (
+        <>
+          <MobileBottomNav
+            activeTab={mobileTab}
+            hidden={mobileKeyboardOpen}
+            issueCount={audit.mandatoryMissing + audit.qualityWarnings}
+            designEnabled={activeReport.design.enabled}
+            onSelectTab={handleSelectMobileTab}
+            onOpenExportSheet={() => setMobileSheet('export')}
           />
-        </Suspense>
+
+          {mobileSheet === 'sections' && (
+            <MobileSectionSheet
+              sections={SECTIONS}
+              activeSection={activeSection}
+              audit={audit}
+              onSelectSection={(secId) => {
+                selectSection(secId);
+                setMobileTab('write');
+              }}
+              onClose={() => setMobileSheet(null)}
+            />
+          )}
+
+          {mobileSheet === 'export' && (
+            <MobileExportSheet
+              projectTitle={activeReport.projectName || activeReport.title || 'Untitled Report'}
+              audit={audit}
+              exporting={exporting}
+              onExportDocx={handleExportClick}
+              onOpenAudit={() => setAuditModalState({ open: true, fromExport: false })}
+              onPrintPdf={handlePrintPdf}
+              onExportJson={handleExportJson}
+              onClose={() => setMobileSheet(null)}
+            />
+          )}
+
+          {mobileSheet === 'new' && (
+            <MobileNewSheet
+              reportsCount={reports.length}
+              onCreateBlank={() => void handleCreateReport()}
+              onImportDocx={() => setShowImportDocxModal(true)}
+              onLoadSample={() => void handleLoadSampleReport(false)}
+              onOpenReports={() => setShowReportsModal(true)}
+              onClose={() => setMobileSheet(null)}
+            />
+          )}
+
+          {mobileSheet === 'more' && (
+            <MobileMoreSheet
+              isCloudMode={isCloudMode}
+              memberName={session.memberName}
+              refreshingCloud={refreshingCloud}
+              inDesignTab={mobileTab === 'design'}
+              theme={preference}
+              onSetTheme={setPreference}
+              onOpenDirectory={() => setShowDirectoryModal(true)}
+              onToggleInspector={() => setInspectorOpen((o) => !o)}
+              onOpenGuide={() => setShowHelpModal(true)}
+              onSyncCloud={() => void loadWorkspaceData('cloud', true)}
+              onSignOut={(all) => void handleSignOut(all)}
+              onClose={() => setMobileSheet(null)}
+            />
+          )}
+        </>
       )}
 
       <ExportRocketOverlay state={rocketState} />
       {toast && <div className="toast">{toast}</div>}
     </div>
-    <PrintSheet report={renderReport} metadata={metadata} />
+    {isPrinting && (
+      <Suspense fallback={null}>
+        <PrintSheet report={renderReport} metadata={metadata} />
+      </Suspense>
+    )}
     </>
   );
 };

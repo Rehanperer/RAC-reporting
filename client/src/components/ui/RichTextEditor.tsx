@@ -310,6 +310,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   const lastEmittedRef = useRef<string>(value);
   const savedRangeRef = useRef<Range | null>(null);
   const pasteBadgeTimerRef = useRef<number | null>(null);
+  const emitTimerRef = useRef<number | null>(null);
 
   const [focused, setFocused] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -322,6 +323,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   useEffect(() => {
     return () => {
       if (pasteBadgeTimerRef.current) window.clearTimeout(pasteBadgeTimerRef.current);
+      if (emitTimerRef.current) window.clearTimeout(emitTimerRef.current);
     };
   }, []);
 
@@ -348,6 +350,10 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   }, []);
 
   const emitChange = useCallback(() => {
+    if (emitTimerRef.current) {
+      window.clearTimeout(emitTimerRef.current);
+      emitTimerRef.current = null;
+    }
     const el = editorRef.current;
     if (!el) return;
     const rawHtml = el.innerHTML;
@@ -358,6 +364,18 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
       onChange(canonical);
     }
   }, [onChange]);
+
+  const scheduleEmitChange = useCallback(() => {
+    const el = editorRef.current;
+    if (el) {
+      setIsEmpty(!el.textContent?.trim() && !el.querySelector('hr'));
+    }
+    if (emitTimerRef.current) window.clearTimeout(emitTimerRef.current);
+    emitTimerRef.current = window.setTimeout(() => {
+      emitTimerRef.current = null;
+      emitChange();
+    }, 150);
+  }, [emitChange]);
 
   const refreshActiveFormats = useCallback(() => {
     const el = editorRef.current;
@@ -398,7 +416,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
           ? 'justify'
           : 'left';
 
-    setFormats({
+    const nextFormats: ActiveFormats = {
       bold: q('bold'),
       italic: q('italic'),
       underline: q('underline'),
@@ -411,7 +429,24 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
       blockTag,
       align,
       inLink,
-    });
+    };
+
+    setFormats((prev) =>
+      prev.bold === nextFormats.bold &&
+      prev.italic === nextFormats.italic &&
+      prev.underline === nextFormats.underline &&
+      prev.strike === nextFormats.strike &&
+      prev.sup === nextFormats.sup &&
+      prev.sub === nextFormats.sub &&
+      prev.code === nextFormats.code &&
+      prev.bulletList === nextFormats.bulletList &&
+      prev.numberedList === nextFormats.numberedList &&
+      prev.blockTag === nextFormats.blockTag &&
+      prev.align === nextFormats.align &&
+      prev.inLink === nextFormats.inLink
+        ? prev
+        : nextFormats
+    );
   }, []);
 
   useEffect(() => {
@@ -697,7 +732,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
     }
   };
 
-  const keepFocus = (e: React.MouseEvent) => e.preventDefault();
+  const keepFocus = (e: React.SyntheticEvent) => e.preventDefault();
 
   return (
     <div className={`rte-shell${focused ? ' focused' : ''}${expanded ? ' expanded' : ''} ${className}`}>
@@ -789,76 +824,40 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
 
         <span className="rte-sep" />
 
-        {/* Text Color & Highlight Swatch Popovers */}
-        <div className="rte-popover-anchor">
-          <button
-            type="button"
-            className={`rte-btn${openMenu === 'color' ? ' active' : ''}`}
-            onMouseDown={(e) => {
-              e.preventDefault();
-              saveSelection();
-            }}
-            onClick={() => setOpenMenu((m) => (m === 'color' ? null : 'color'))}
-            title="Text Color"
-          >
-            <Palette size={13.5} />
-          </button>
-          {openMenu === 'color' && (
-            <div className="rte-popover" onMouseDown={keepFocus}>
-              <div className="rte-popover-title">Text Color</div>
-              <div className="rte-swatch-grid">
-                {TEXT_COLORS.map((c) => (
-                  <button
-                    key={c.label}
-                    type="button"
-                    className="rte-swatch"
-                    title={c.label}
-                    style={{
-                      background: c.hex || 'var(--text-primary)',
-                      borderStyle: c.hex ? 'solid' : 'dashed',
-                    }}
-                    onClick={() => applyColor(c.hex)}
-                  />
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
+        {/* Text Color & Highlight Swatch Triggers */}
+        <button
+          type="button"
+          className={`rte-btn${openMenu === 'color' ? ' active' : ''}`}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            saveSelection();
+          }}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            saveSelection();
+          }}
+          onClick={() => setOpenMenu((m) => (m === 'color' ? null : 'color'))}
+          title="Text Color"
+        >
+          <Palette size={13.5} />
+        </button>
 
-        <div className="rte-popover-anchor">
-          <button
-            type="button"
-            className={`rte-btn${openMenu === 'highlight' ? ' active' : ''}`}
-            onMouseDown={(e) => {
-              e.preventDefault();
-              saveSelection();
-            }}
-            onClick={() => setOpenMenu((m) => (m === 'highlight' ? null : 'highlight'))}
-            title="Highlight Color"
-          >
-            <Highlighter size={13.5} />
-          </button>
-          {openMenu === 'highlight' && (
-            <div className="rte-popover" onMouseDown={keepFocus}>
-              <div className="rte-popover-title">Highlight</div>
-              <div className="rte-swatch-grid">
-                {HIGHLIGHT_COLORS.map((c) => (
-                  <button
-                    key={c.label}
-                    type="button"
-                    className="rte-swatch"
-                    title={c.label}
-                    style={{
-                      background: c.hex || 'transparent',
-                      borderStyle: c.hex ? 'solid' : 'dashed',
-                    }}
-                    onClick={() => applyHighlight(c.hex)}
-                  />
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
+        <button
+          type="button"
+          className={`rte-btn${openMenu === 'highlight' ? ' active' : ''}`}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            saveSelection();
+          }}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            saveSelection();
+          }}
+          onClick={() => setOpenMenu((m) => (m === 'highlight' ? null : 'highlight'))}
+          title="Highlight Color"
+        >
+          <Highlighter size={13.5} />
+        </button>
 
         <span className="rte-sep" />
 
@@ -955,58 +954,22 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
           <Quote size={13.5} />
         </button>
 
-        <div className="rte-popover-anchor">
-          <button
-            type="button"
-            className={`rte-btn${formats.inLink || openMenu === 'link' ? ' active' : ''}`}
-            onMouseDown={keepFocus}
-            onClick={openLinkPopover}
-            title="Insert / Edit Hyperlink"
-          >
-            <Link2 size={13.5} />
-          </button>
-          {openMenu === 'link' && (
-            <div className="rte-popover rte-link-popover">
-              <div className="rte-popover-title">Hyperlink URL</div>
-              <div style={{ display: 'flex', gap: 5 }}>
-                <input
-                  className="input"
-                  style={{ padding: '4px 8px', fontSize: 12, minWidth: 185 }}
-                  placeholder="https://..."
-                  value={linkUrl}
-                  autoFocus
-                  onChange={(e) => setLinkUrl(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      applyLink();
-                    } else if (e.key === 'Escape') {
-                      setOpenMenu(null);
-                    }
-                  }}
-                />
-                <button type="button" className="btn btn-sm btn-primary" onClick={applyLink} title="Apply link">
-                  <Check size={13} />
-                </button>
-                {formats.inLink && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-danger"
-                    title="Remove link"
-                    onClick={() => {
-                      restoreSelection();
-                      document.execCommand('unlink', false);
-                      setOpenMenu(null);
-                      emitChange();
-                    }}
-                  >
-                    <Unlink size={13} />
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
+        <button
+          type="button"
+          className={`rte-btn${formats.inLink || openMenu === 'link' ? ' active' : ''}`}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            saveSelection();
+          }}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            saveSelection();
+          }}
+          onClick={openLinkPopover}
+          title="Insert / Edit Hyperlink"
+        >
+          <Link2 size={13.5} />
+        </button>
 
         {!compact && (
           <button
@@ -1062,6 +1025,89 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
         </button>
       </div>
 
+      {/* INLINE SUB-BAR FOR COLOR / HIGHLIGHT / HYPERLINK (NEVER CLIPS ON MOBILE OR NARROW PANES!) */}
+      {openMenu === 'color' && (
+        <div className="rte-inline-panel" onMouseDown={keepFocus} onPointerDown={keepFocus}>
+          <span className="rte-popover-title" style={{ marginBottom: 0 }}>Text Color</span>
+          <div className="rte-swatch-row">
+            {TEXT_COLORS.map((c) => (
+              <button
+                key={c.label}
+                type="button"
+                className="rte-swatch"
+                title={c.label}
+                style={{
+                  background: c.hex || 'var(--text-primary)',
+                  borderStyle: c.hex ? 'solid' : 'dashed',
+                }}
+                onClick={() => applyColor(c.hex)}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {openMenu === 'highlight' && (
+        <div className="rte-inline-panel" onMouseDown={keepFocus} onPointerDown={keepFocus}>
+          <span className="rte-popover-title" style={{ marginBottom: 0 }}>Highlight</span>
+          <div className="rte-swatch-row">
+            {HIGHLIGHT_COLORS.map((c) => (
+              <button
+                key={c.label}
+                type="button"
+                className="rte-swatch"
+                title={c.label}
+                style={{
+                  background: c.hex || 'transparent',
+                  borderStyle: c.hex ? 'solid' : 'dashed',
+                }}
+                onClick={() => applyHighlight(c.hex)}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {openMenu === 'link' && (
+        <div className="rte-inline-panel rte-inline-link">
+          <input
+            type="url"
+            inputMode="url"
+            className="input rte-link-input"
+            placeholder="https://..."
+            value={linkUrl}
+            autoFocus
+            onChange={(e) => setLinkUrl(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                applyLink();
+              } else if (e.key === 'Escape') {
+                setOpenMenu(null);
+              }
+            }}
+          />
+          <button type="button" className="btn btn-sm btn-primary" onClick={applyLink} title="Apply link">
+            <Check size={14} /> Apply
+          </button>
+          {formats.inLink && (
+            <button
+              type="button"
+              className="btn btn-sm btn-danger"
+              title="Remove link"
+              onClick={() => {
+                restoreSelection();
+                document.execCommand('unlink', false);
+                setOpenMenu(null);
+                emitChange();
+              }}
+            >
+              <Unlink size={14} />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* SMART PASTE FEEDBACK PILL */}
       {pasteBadge && (
         <div className="rte-paste-pill">
@@ -1088,11 +1134,10 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
           }}
           onBlur={() => {
             setFocused(false);
-            setOpenMenu(null);
             emitChange();
           }}
           onInput={() => {
-            emitChange();
+            scheduleEmitChange();
             refreshActiveFormats();
           }}
           onKeyUp={refreshActiveFormats}

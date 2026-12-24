@@ -1,4 +1,5 @@
 import type { ReportData, TemplateMetadata } from '../../../shared/types';
+import { getMeta, setMeta } from '../state/db';
 import {
   dataUrlToBlob,
   isBlobUploadEnabled,
@@ -23,12 +24,35 @@ export interface ProcessedImageResponse {
 }
 
 const TEMPLATE_PUBLIC_URL = '/Project_Report_Template.docx';
-const MAX_IMAGE_DIM = 1800;
+const TEMPLATE_META_CACHE_KEY = 'templateMetadata_v2_cropped';
+const MAX_REMOTE_IMAGE_CACHE = 24;
+
+function getMaxImageDim(): number {
+  if (typeof window !== 'undefined' && window.innerWidth <= 768) {
+    return 1440;
+  }
+  return 1800;
+}
 
 let cachedTemplateBytes: Promise<ArrayBuffer> | null = null;
 let backendAvailable: boolean | null = null;
 let backendHasLibreOffice = false;
 const remoteImageDataUrlCache = new Map<string, string>();
+
+function setRemoteImageCache(url: string, dataUrl: string): void {
+  if (remoteImageDataUrlCache.has(url)) {
+    remoteImageDataUrlCache.delete(url);
+  }
+  remoteImageDataUrlCache.set(url, dataUrl);
+  while (remoteImageDataUrlCache.size > MAX_REMOTE_IMAGE_CACHE) {
+    const oldestKey = remoteImageDataUrlCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      remoteImageDataUrlCache.delete(oldestKey);
+    } else {
+      break;
+    }
+  }
+}
 
 function loadStaticTemplateBytes(): Promise<ArrayBuffer> {
   if (!cachedTemplateBytes) {
@@ -97,6 +121,18 @@ export async function fetchTemplateMetadata(): Promise<TemplateMetadata> {
   }
   let meta: TemplateMetadata | null = null;
 
+  // Fast boot on mobile & desktop cloud sessions: return cached parsed metadata from IndexedDB immediately
+  if (backendAvailable === false) {
+    try {
+      const cached = await getMeta<TemplateMetadata>(TEMPLATE_META_CACHE_KEY);
+      if (cached && cached.sdgs?.length === 17 && cached.media?.coverLogoDataUrl) {
+        return cached;
+      }
+    } catch {
+      // Ignore IDB cache miss and parse fresh
+    }
+  }
+
   if (backendAvailable !== false) {
     try {
       const res = await fetch('/api/template/metadata');
@@ -135,6 +171,10 @@ export async function fetchTemplateMetadata(): Promise<TemplateMetadata> {
     };
   }
 
+  if (backendAvailable === false) {
+    void setMeta(TEMPLATE_META_CACHE_KEY, meta).catch(() => {});
+  }
+
   return meta;
 }
 
@@ -154,7 +194,7 @@ async function urlToDataUrl(url: string): Promise<string> {
     reader.onerror = () => reject(new Error('Failed to read image bytes.'));
     reader.readAsDataURL(blob);
   });
-  remoteImageDataUrlCache.set(url, dataUrl);
+  setRemoteImageCache(url, dataUrl);
   return dataUrl;
 }
 
@@ -311,7 +351,8 @@ async function decodeAndCompressInBrowser(
   }
 
   try {
-    const scale = Math.min(1, MAX_IMAGE_DIM / Math.max(width, height, 1));
+    const maxDim = getMaxImageDim();
+    const scale = Math.min(1, maxDim / Math.max(width, height, 1));
     const targetW = Math.max(1, Math.round(width * scale));
     const targetH = Math.max(1, Math.round(height * scale));
 
@@ -367,12 +408,12 @@ export async function processImageUpload(
   file: File,
   preserveTransparency = false
 ): Promise<ProcessedImageResponse> {
-  if (!isHeicFile(file)) {
-    try {
-      return await decodeAndCompressInBrowser(file, file.name, preserveTransparency);
-    } catch {
-      // Fall back to server processor if browser couldn't decode an unusual format
-    }
+  // Always attempt native browser decode FIRST (including HEIC on modern iOS Safari/Chrome!)
+  // so 12MP–48MP phone camera photos skip slow main-thread WASM conversion whenever possible.
+  try {
+    return await decodeAndCompressInBrowser(file, file.name, preserveTransparency);
+  } catch {
+    // Fall through to server or heic2any fallback if browser cannot natively decode this file
   }
 
   if (backendAvailable === true && file.size < 4_000_000) {
@@ -441,8 +482,8 @@ export async function importDocxReportFile(
           cloudBlob ||
           ph.mimeType === 'image/bmp' ||
           ph.mimeType === 'image/gif' ||
-          ph.naturalWidth > MAX_IMAGE_DIM ||
-          ph.naturalHeight > MAX_IMAGE_DIM ||
+          ph.naturalWidth > getMaxImageDim() ||
+          ph.naturalHeight > getMaxImageDim() ||
           ph.dataUrl.length > 750_000;
 
         if (!needsReencode) {

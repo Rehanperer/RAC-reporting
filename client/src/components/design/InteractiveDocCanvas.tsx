@@ -288,9 +288,9 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [selection, design, contentWIn, contentHIn]);
 
-  // Drag / Resize handlers for Template Graphics (Cover Logo, Header Logo, Header Stars)
+  // Drag / Resize handlers for Template Graphics (Pointer Events: mouse + touch)
   const startGraphicTransform = (
-    e: React.MouseEvent,
+    e: React.PointerEvent,
     key: 'coverLogo' | 'headerLogo' | 'headerStars',
     mode: 'move' | 'scale'
   ) => {
@@ -301,7 +301,7 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
     const startX = e.clientX;
     const startY = e.clientY;
 
-    const onMove = (ev: MouseEvent) => {
+    const onMove = (ev: PointerEvent) => {
       const dxPx = (ev.clientX - startX) / zoom;
       const dyPx = (ev.clientY - startY) / zoom;
       if (mode === 'move') {
@@ -320,16 +320,18 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
     };
 
     const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
-  // Drag / Resize handlers for Added Floating Text Boxes & Images
+  // Drag / Resize handlers for Added Floating Text Boxes & Images (Pointer Events: mouse + touch)
   const startFloatingTransform = (
-    e: React.MouseEvent,
+    e: React.PointerEvent,
     kind: 'textBox' | 'image',
     item: DesignAddedTextBox | DesignAddedImage,
     mode: 'move' | 'resize'
@@ -341,7 +343,7 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
     const startY = e.clientY;
     const aspect = item.widthIn / Math.max(0.2, item.heightIn);
 
-    const onMove = (ev: MouseEvent) => {
+    const onMove = (ev: PointerEvent) => {
       const dxIn = (ev.clientX - startX) / (PX_PER_IN * zoom);
       const dyIn = (ev.clientY - startY) / (PX_PER_IN * zoom);
 
@@ -386,11 +388,13 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
 
     const onUp = () => {
       setSnapGuide(null);
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const renderFloatingOverlay = (pageKey: Exclude<DesignPageKey, 'header'>) => {
@@ -419,7 +423,7 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
             <div
               key={tb.id}
               className={`floating-item ${isSel ? 'selected' : ''}`}
-              onMouseDown={(e) => {
+              onPointerDown={(e) => {
                 if (!isEditing) startFloatingTransform(e, 'textBox', tb, 'move');
                 else e.stopPropagation();
               }}
@@ -434,6 +438,7 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
                 width: tb.widthIn * PX_PER_IN,
                 height: tb.heightIn * PX_PER_IN,
                 zIndex: tb.zOrder === 'back' ? 1 : 15,
+                touchAction: isEditing ? 'auto' : 'none',
                 background: tb.fillColorHex && tb.fillColorHex !== 'transparent' ? tb.fillColorHex : 'transparent',
                 border:
                   (tb.borderWidthPt ?? 0.75) > 0 && tb.borderColorHex !== 'transparent'
@@ -445,8 +450,15 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
               }}
             >
               {isSel && (
-                <div className="floating-mini-bar" onMouseDown={(e) => e.stopPropagation()}>
+                <div className="floating-mini-bar" onPointerDown={(e) => e.stopPropagation()}>
                   <span>{tb.xIn.toFixed(2)}", {tb.yIn.toFixed(2)}"</span>
+                  <button
+                    type="button"
+                    title={isEditing ? 'Done editing' : 'Edit text'}
+                    onClick={() => setEditingTextBoxId(isEditing ? null : tb.id)}
+                  >
+                    {isEditing ? 'Done' : 'Edit'}
+                  </button>
                   <button
                     type="button"
                     title="Duplicate"
@@ -522,7 +534,7 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
               {isSel && (
                 <div
                   className="resize-handle br"
-                  onMouseDown={(e) => startFloatingTransform(e, 'textBox', tb, 'resize')}
+                  onPointerDown={(e) => startFloatingTransform(e, 'textBox', tb, 'resize')}
                 />
               )}
             </div>
@@ -535,17 +547,18 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
             <div
               key={img.id}
               className={`floating-item ${isSel ? 'selected' : ''}`}
-              onMouseDown={(e) => startFloatingTransform(e, 'image', img, 'move')}
+              onPointerDown={(e) => startFloatingTransform(e, 'image', img, 'move')}
               style={{
                 left: img.xIn * PX_PER_IN,
                 top: img.yIn * PX_PER_IN,
                 width: img.widthIn * PX_PER_IN,
                 height: img.heightIn * PX_PER_IN,
                 zIndex: img.zOrder === 'back' ? 1 : 14,
+                touchAction: 'none',
               }}
             >
               {isSel && (
-                <div className="floating-mini-bar" onMouseDown={(e) => e.stopPropagation()}>
+                <div className="floating-mini-bar" onPointerDown={(e) => e.stopPropagation()}>
                   <span>{img.widthIn.toFixed(2)}×{img.heightIn.toFixed(2)}"</span>
                   <button
                     type="button"
@@ -581,7 +594,7 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
               {isSel && (
                 <div
                   className="resize-handle br"
-                  onMouseDown={(e) => startFloatingTransform(e, 'image', img, 'resize')}
+                  onPointerDown={(e) => startFloatingTransform(e, 'image', img, 'resize')}
                 />
               )}
             </div>
@@ -677,8 +690,9 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
           {(!design.enabled || design.headerStars.visible) && headerStarsSrc && (
             <div
               className={`graphic-wrap ${isStarsSel ? 'selected' : ''}`}
-              onMouseDown={(e) => startGraphicTransform(e, 'headerStars', 'move')}
+              onPointerDown={(e) => startGraphicTransform(e, 'headerStars', 'move')}
               style={{
+                touchAction: 'none',
                 transform: design.enabled
                   ? `translate(${design.headerStars.offsetXIn * PX_PER_IN}px, ${design.headerStars.offsetYIn * PX_PER_IN}px)`
                   : undefined,
@@ -691,7 +705,7 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
                 style={{ height: 30 * (design.enabled ? design.headerStars.scale : 1), display: 'block' }}
               />
               {isStarsSel && (
-                <div className="resize-handle br" onMouseDown={(e) => startGraphicTransform(e, 'headerStars', 'scale')} />
+                <div className="resize-handle br" onPointerDown={(e) => startGraphicTransform(e, 'headerStars', 'scale')} />
               )}
             </div>
           )}
@@ -721,8 +735,9 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
         {(!design.enabled || design.headerLogo.visible) && headerLogoSrc && (
           <div
             className={`graphic-wrap ${isLogoSel ? 'selected' : ''}`}
-            onMouseDown={(e) => startGraphicTransform(e, 'headerLogo', 'move')}
+            onPointerDown={(e) => startGraphicTransform(e, 'headerLogo', 'move')}
             style={{
+              touchAction: 'none',
               transform: design.enabled
                 ? `translate(${design.headerLogo.offsetXIn * PX_PER_IN}px, ${design.headerLogo.offsetYIn * PX_PER_IN}px)`
                 : undefined,
@@ -739,7 +754,7 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
               }}
             />
             {isLogoSel && (
-              <div className="resize-handle br" onMouseDown={(e) => startGraphicTransform(e, 'headerLogo', 'scale')} />
+              <div className="resize-handle br" onPointerDown={(e) => startGraphicTransform(e, 'headerLogo', 'scale')} />
             )}
           </div>
         )}
@@ -1441,8 +1456,9 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
           {(!design.enabled || design.coverLogo.visible) && coverLogoSrc && (
             <div
               className={`graphic-wrap ${isCoverLogoSel ? 'selected' : ''}`}
-              onMouseDown={(e) => startGraphicTransform(e, 'coverLogo', 'move')}
+              onPointerDown={(e) => startGraphicTransform(e, 'coverLogo', 'move')}
               style={{
+                touchAction: 'none',
                 transform: design.enabled
                   ? `translate(${design.coverLogo.offsetXIn * PX_PER_IN}px, ${design.coverLogo.offsetYIn * PX_PER_IN}px)`
                   : undefined,
@@ -1456,7 +1472,7 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
                 style={{ maxWidth: 380 * (design.enabled ? design.coverLogo.scale : 1), display: 'block' }}
               />
               {isCoverLogoSel && (
-                <div className="resize-handle br" onMouseDown={(e) => startGraphicTransform(e, 'coverLogo', 'scale')} />
+                <div className="resize-handle br" onPointerDown={(e) => startGraphicTransform(e, 'coverLogo', 'scale')} />
               )}
             </div>
           )}
