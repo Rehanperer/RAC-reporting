@@ -850,18 +850,23 @@ export const App: React.FC = () => {
   );
 
   // Version History Manual Checkpoint & Restore
-  const handleSaveManualCheckpoint = useCallback(async () => {
-    const cur = activeReportRef.current;
-    if (!cur) return;
-    const label = `Checkpoint (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`;
-    await createReportSnapshot({
-      report: cur,
-      label,
-      triggerType: 'manual',
-      actorName,
-    });
-    notify(`Saved checkpoint "${label}" to Version History.`);
-  }, [actorName, notify]);
+  const handleSaveManualCheckpoint = useCallback(
+    async (customLabel?: string) => {
+      const cur = activeReportRef.current;
+      if (!cur) return;
+      const label =
+        customLabel?.trim() ||
+        `Checkpoint (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`;
+      await createReportSnapshot({
+        report: cur,
+        label,
+        triggerType: 'manual',
+        actorName,
+      });
+      notify(`Saved checkpoint "${label}" to Version History.`);
+    },
+    [actorName, notify]
+  );
 
   const handleRestoreSnapshot = useCallback(
     async (snap: ReportSnapshotRecord) => {
@@ -2082,10 +2087,21 @@ export const App: React.FC = () => {
         appMode={appMode}
         focusMode={focusMode}
         memberName={session.memberName}
+        multitasking={{
+          openTabsCount: mt.state.openTabIds.length,
+          leftDock: mt.state.leftDock?.kind ?? null,
+          rightDock: mt.state.rightDock?.kind ?? null,
+          bottomDock: mt.state.bottomDock?.kind ?? null,
+          floatingWindows: mt.state.floatingWindows
+            .filter((w) => !w.minimized)
+            .map((w) => w.kind),
+        }}
+        collaborators={collaborators}
         actionContext={{
           activeReport,
           reports,
           metadata,
+          directory,
           updateActiveReport,
           handleUpdateDesign,
           handleResetDesign,
@@ -2098,7 +2114,11 @@ export const App: React.FC = () => {
             if (isMobile) setMobileTab(m === 'design' ? 'design' : 'write');
           },
           setFocusMode,
+          setSidebarOpen,
           setTheme: setPreference,
+          syncCloud: async () => {
+            if (isCloudMode) await loadWorkspaceData('cloud', true);
+          },
           switchToReport: handleSwitchReport,
           createNewReport: handleCreateReport,
           duplicateCurrentReport: () => handleDuplicateReport(activeReport),
@@ -2114,9 +2134,79 @@ export const App: React.FC = () => {
             else if (modal === 'import_docx') setShowImportDocxModal(true);
             else if (modal === 'directory') setShowDirectoryModal(true);
             else if (modal === 'audit') setAuditModalState({ open: true, fromExport: false });
+            else if (modal === 'command_palette') setShowCommandPalette(true);
+            else if (modal === 'history') setHistoryModal({ open: true, tab: 'history' });
+            else if (modal === 'activity') setHistoryModal({ open: true, tab: 'activity' });
+            else if (modal === 'bulk_import')
+              setBulkImportModal({ open: true, target: 'committee', reportId: activeReport.id });
             else if (modal === 'shortcuts') setShowShortcutsModal(true);
             else if (modal === 'guide') setShowHelpModal(true);
             else if (modal === 'load_sample') void handleLoadSampleReport(false);
+          },
+          multitask: {
+            toggleSplitEditor: () => mt.toggleSplitEditor(),
+            openSplitWith: ({ reportId, section, slot }) => {
+              const dockSlot = slot || 'right';
+              mt.setDock(dockSlot, {
+                kind: 'secondary_editor',
+                targetReportId: reportId || activeReport.id,
+                targetSection: section || (activeSection === 'sec02' ? 'sec03' : 'sec02'),
+              });
+            },
+            applyPreset: (preset) => {
+              if (preset === 'triple_ai') setShowAiDrawer(false);
+              mt.applyPreset(preset);
+            },
+            dockPane: (slot, kind, opts) => {
+              if (kind === 'ai') setShowAiDrawer(false);
+              mt.setDock(slot, {
+                kind,
+                targetReportId: opts?.reportId,
+                targetSection: opts?.section,
+              });
+            },
+            closeDock: (slot) => mt.setDock(slot, null),
+            openFloating: (kind, opts) => {
+              if (kind === 'ai') setShowAiDrawer(false);
+              mt.openFloatingWindow(kind, {
+                targetReportId: opts?.reportId,
+                targetSection: opts?.section,
+              });
+            },
+            closeFloatingByKind: (kind) => {
+              mt.state.floatingWindows
+                .filter((w) => w.kind === kind)
+                .forEach((w) => mt.closeFloatingWindow(w.id));
+            },
+            tileWindows: () => mt.tileAllFloating(),
+            snapActiveFloating: (zone) => {
+              const visible = mt.state.floatingWindows.filter((w) => !w.minimized);
+              if (visible.length === 0) return;
+              const top = visible.reduce((a, b) => (b.zIndex > a.zIndex ? b : a));
+              mt.applySnapToWindow(top.id, zone);
+            },
+            openReportTab: (reportId) => mt.openReportTab(reportId),
+            closeReportTab: (reportId) => {
+              if (reportId === activeReport.id) {
+                const otherId = mt.state.openTabIds.find((id) => id !== reportId);
+                const other = reports.find((r) => r.id === otherId);
+                if (other) void handleSwitchReport(other);
+              }
+              mt.closeReportTab(reportId);
+            },
+            resetLayout: () => mt.resetLayout(),
+          },
+          governance: {
+            lockSection: (sec, role, note) => handleLockSection(activeReport.id, sec, role, note),
+            unlockSection: (sec) => handleUnlockSection(activeReport.id, sec),
+            toggleReportLock: (lock, role, note) => handleToggleReportLock(activeReport.id, lock, role, note),
+            saveCheckpoint: (label) => handleSaveManualCheckpoint(label),
+            openHistory: (tab) => setHistoryModal({ open: true, tab }),
+          },
+          bulkImport: {
+            openModal: (target) =>
+              setBulkImportModal({ open: true, target, reportId: activeReport.id }),
+            applyRows: (mode, result) => handleApplyBulkImport(mode, result),
           },
         }}
         onRestoreUndoSnapshot={(snap) => {

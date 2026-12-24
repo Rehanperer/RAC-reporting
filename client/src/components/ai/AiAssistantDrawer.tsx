@@ -21,9 +21,15 @@ import {
   WRITING_STYLES,
   buildWorkspaceSnapshot,
   type AiChatHistoryMessage,
+  type AiMultitaskSnapshot,
   type WritingStyleId,
 } from '../../../../shared/aiTypes';
-import type { ClubDirectory, ReportData, TemplateMetadata } from '../../../../shared/types';
+import type {
+  ClubDirectory,
+  CollaboratorPresence,
+  ReportData,
+  TemplateMetadata,
+} from '../../../../shared/types';
 import { sendAiChatMessage } from '../../api/client';
 import {
   executeAiAction,
@@ -59,6 +65,8 @@ interface AiAssistantDrawerProps {
   appMode: 'data' | 'design';
   focusMode: boolean;
   memberName?: string;
+  multitasking?: AiMultitaskSnapshot;
+  collaborators?: CollaboratorPresence[];
   actionContext: AiActionContext;
   onRestoreUndoSnapshot: (snap: ReportData) => void;
   onBeforeAiMutation?: (preSnapshot: ReportData, summary: string) => void;
@@ -267,6 +275,8 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
   appMode,
   focusMode,
   memberName,
+  multitasking,
+  collaborators,
   actionContext,
   onRestoreUndoSnapshot,
   onBeforeAiMutation,
@@ -315,6 +325,8 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
       directoryMembers: directory.members.map((m) => (m.defaultRole ? `${m.name} (${m.defaultRole})` : m.name)),
       directoryClubs: directory.rotaractClubs,
       directoryPartners: directory.partners.map((p) => `${p.name} [${p.kind}]`),
+      multitasking,
+      collaborators,
     });
 
   const handleSend = async (overrideText?: string) => {
@@ -520,8 +532,9 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
           <div className="ai-welcome">
             <div className="ai-welcome-title">How can I help with this report?</div>
             <p className="ai-welcome-sub">
-              I know Rotaract District 3220 reporting standards and can interview you, write rich formatted sections,
-              map exact SDGs &amp; Rotary Focus Areas, parse messy notes, switch reports, or export directly.
+              I know Rotaract District 3220 reporting standards and can interview you, write rich sections,
+              map exact SDGs, bulk-import Excel/CSV tables, control split-screen &amp; floating windows,
+              lock sections, save checkpoints, or export directly.
             </p>
 
             <div className="ai-quick-grid">
@@ -546,9 +559,11 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
               <div className="ai-try-label">Or command the studio directly:</div>
               <div className="ai-try-chips">
                 {[
-                  'Create a new Community Service report',
-                  'Switch to another saved report',
-                  'Auto-fix issues & open Audit',
+                  'Open Section 04 Finance in split screen',
+                  'Switch to Triple AI Studio layout',
+                  'Lock Finance as Treasurer',
+                  'Save a checkpoint & open Version History',
+                  'Open Excel bulk paste for expenses',
                   'Export this report as Word',
                 ].map((cmd) => (
                   <button

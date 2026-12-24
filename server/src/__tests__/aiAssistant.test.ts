@@ -77,8 +77,8 @@ describe('Rotaract AI Copilot — Snapshot, Prompt, Tool Schemas & Action Execut
     }
   });
 
-  it('3. Validates all 12 Groq tool schemas are flat, unique, and free of unsupported JSON Schema unions', () => {
-    expect(GROQ_AI_TOOLS).toHaveLength(12);
+  it('3. Validates all 15 Groq tool schemas are flat, unique, and free of unsupported JSON Schema unions', () => {
+    expect(GROQ_AI_TOOLS).toHaveLength(15);
     const seen = new Set<string>();
     for (const tool of GROQ_AI_TOOLS) {
       expect(tool.type).toBe('function');
@@ -211,5 +211,219 @@ describe('Rotaract AI Copilot — Snapshot, Prompt, Tool Schemas & Action Execut
     );
     expect(resExp.ok).toBe(true);
     expect(exportDocxSpy).toHaveBeenCalledWith(false);
+  });
+
+  it('5. Executes multitasking (split screen, presets, windows), locks, checkpoints, bulk CSV paste & command palette tools', async () => {
+    const metadata = await getTemplateMetadata(true);
+    let current: ReportData = createEmptyReport('rep_mt_1', 'Green Campus');
+    const secondRep = createEmptyReport('rep_mt_2', 'The Pink Tag');
+    secondRep.projectName = 'The Pink Tag';
+
+    const openSplitSpy = vi.fn();
+    const presetSpy = vi.fn();
+    const floatSpy = vi.fn();
+    const tileSpy = vi.fn();
+    const snapSpy = vi.fn();
+    const lockSecSpy = vi.fn();
+    const checkpointSpy = vi.fn(async () => {});
+    const openHistorySpy = vi.fn();
+    const openModalSpy = vi.fn();
+    const openBulkSpy = vi.fn();
+
+    const ctx: AiActionContext = {
+      get activeReport() {
+        return current;
+      },
+      reports: [current, secondRep],
+      metadata,
+      updateActiveReport: (updater) => {
+        current = updater(current);
+      },
+      handleUpdateDesign: vi.fn(),
+      handleResetDesign: vi.fn(),
+      selectSection: vi.fn(),
+      setAppMode: vi.fn(),
+      setFocusMode: vi.fn(),
+      setTheme: vi.fn(),
+      switchToReport: vi.fn(async () => {}),
+      createNewReport: vi.fn(async () => current),
+      duplicateCurrentReport: vi.fn(async () => {}),
+      exportDocx: vi.fn(),
+      exportPdf: vi.fn(),
+      exportJson: vi.fn(),
+      runAutoFix: vi.fn(),
+      openModal: openModalSpy,
+      multitask: {
+        toggleSplitEditor: vi.fn(),
+        openSplitWith: openSplitSpy,
+        applyPreset: presetSpy,
+        dockPane: vi.fn(),
+        closeDock: vi.fn(),
+        openFloating: floatSpy,
+        closeFloatingByKind: vi.fn(),
+        tileWindows: tileSpy,
+        snapActiveFloating: snapSpy,
+        openReportTab: vi.fn(),
+        closeReportTab: vi.fn(),
+        resetLayout: vi.fn(),
+      },
+      governance: {
+        lockSection: lockSecSpy,
+        unlockSection: vi.fn(),
+        toggleReportLock: vi.fn(),
+        saveCheckpoint: checkpointSpy,
+        openHistory: openHistorySpy,
+      },
+      bulkImport: {
+        openModal: openBulkSpy,
+        applyRows: (mode, built) => {
+          if (built.finance) {
+            current = {
+              ...current,
+              expenses: mode === 'replace' ? built.finance : [...current.expenses, ...built.finance],
+            };
+          }
+        },
+      },
+    };
+
+    // Split screen with fuzzy report match + section
+    const rSplit = await executeAiAction(
+      {
+        id: 'mt_1',
+        name: 'control_multitasking',
+        arguments: { action: 'open_split', reportQuery: 'pink tag', targetSection: 'sec04', slot: 'right' },
+      },
+      ctx
+    );
+    expect(rSplit.ok).toBe(true);
+    expect(openSplitSpy).toHaveBeenCalledWith({
+      reportId: 'rep_mt_2',
+      section: 'sec04',
+      slot: 'right',
+    });
+
+    // Layout preset + floating scratchpad + tile + snap
+    await executeAiAction(
+      { id: 'mt_2', name: 'control_multitasking', arguments: { action: 'apply_preset', preset: 'triple_ai' } },
+      ctx
+    );
+    expect(presetSpy).toHaveBeenCalledWith('triple_ai');
+
+    await executeAiAction(
+      { id: 'mt_3', name: 'control_multitasking', arguments: { action: 'open_floating', paneKind: 'scratchpad' } },
+      ctx
+    );
+    expect(floatSpy).toHaveBeenCalledWith('scratchpad', { reportId: undefined, section: undefined });
+
+    await executeAiAction(
+      { id: 'mt_4', name: 'control_multitasking', arguments: { action: 'tile_windows' } },
+      ctx
+    );
+    expect(tileSpy).toHaveBeenCalled();
+
+    await executeAiAction(
+      { id: 'mt_5', name: 'control_multitasking', arguments: { action: 'snap_floating', snapSide: 'float-left' } },
+      ctx
+    );
+    expect(snapSpy).toHaveBeenCalledWith('float-left');
+
+    // Governance: lock Finance as Treasurer, save named checkpoint, open history
+    const rLock = await executeAiAction(
+      {
+        id: 'gov_1',
+        name: 'manage_locks_and_history',
+        arguments: { action: 'lock_section', section: 'sec04', role: 'Treasurer', note: 'Verified receipts' },
+      },
+      ctx
+    );
+    expect(rLock.ok).toBe(true);
+    expect(lockSecSpy).toHaveBeenCalledWith('sec04', 'Treasurer', 'Verified receipts');
+
+    await executeAiAction(
+      {
+        id: 'gov_2',
+        name: 'manage_locks_and_history',
+        arguments: { action: 'save_checkpoint', note: 'Before Board Review' },
+      },
+      ctx
+    );
+    expect(checkpointSpy).toHaveBeenCalledWith('Before Board Review');
+
+    await executeAiAction(
+      { id: 'gov_3', name: 'manage_locks_and_history', arguments: { action: 'open_activity' } },
+      ctx
+    );
+    expect(openHistorySpy).toHaveBeenCalledWith('activity');
+
+    // Bulk import: direct pasted CSV into expenses + modal open
+    const rBulk = await executeAiAction(
+      {
+        id: 'bulk_1',
+        name: 'bulk_import_table',
+        arguments: {
+          target: 'expenses',
+          mode: 'replace',
+          rawData: 'What,Date,Amount\nRefreshments,24/12/2026,"LKR 12,500"\nBanners,2026-12-23,4500',
+        },
+      },
+      ctx
+    );
+    expect(rBulk.ok).toBe(true);
+    expect(rBulk.mutatedReport).toBe(true);
+    expect(current.expenses).toHaveLength(2);
+    expect(current.expenses[0]).toMatchObject({ what: 'Refreshments', date: '2026-12-24', amount: '12500' });
+
+    await executeAiAction(
+      { id: 'bulk_2', name: 'bulk_import_table', arguments: { target: 'committee', mode: 'open_modal' } },
+      ctx
+    );
+    expect(openBulkSpy).toHaveBeenCalledWith('committee');
+
+    // Command palette open
+    const rCmd = await executeAiAction(
+      { id: 'cmd_1', name: 'open_app_modal', arguments: { modal: 'command_palette' } },
+      ctx
+    );
+    expect(rCmd.ok).toBe(true);
+    expect(openModalSpy).toHaveBeenCalledWith('command_palette');
+
+    // Verify enriched snapshot includes locks, multitasking & live collaborators
+    current.locks = {
+      sections: {
+        sec04: { lockedBy: 'Kavindi', lockedAt: '2026-12-24T00:00:00Z', role: 'Treasurer' },
+      },
+    };
+    const snap = buildWorkspaceSnapshot({
+      activeReport: current,
+      reports: [current, secondRep],
+      metadata,
+      activeSection: 'sec04',
+      appMode: 'data',
+      focusMode: false,
+      directoryMembers: [],
+      directoryClubs: [],
+      directoryPartners: [],
+      multitasking: {
+        openTabsCount: 2,
+        leftDock: null,
+        rightDock: 'secondary_editor',
+        bottomDock: null,
+        floatingWindows: ['scratchpad'],
+      },
+      collaborators: [
+        { sessionId: 's1', memberName: 'Kavindi', activeSection: 'sec04', updatedAt: new Date().toISOString() },
+        { sessionId: 's2', memberName: 'Self', activeSection: 'sec04', updatedAt: new Date().toISOString(), isSelf: true },
+      ],
+    });
+    expect(snap.locks?.lockedSections).toEqual(['sec04']);
+    expect(snap.multitasking?.rightDock).toBe('secondary_editor');
+    expect(snap.collaborators).toHaveLength(1);
+    expect(snap.collaborators?.[0].memberName).toBe('Kavindi');
+
+    const prompt = buildRotaractSystemPrompt(snap, 'district_citation');
+    expect(prompt).toContain('Triple AI Studio');
+    expect(prompt).toContain('Kavindi');
+    expect(prompt).toContain('sec04');
   });
 });

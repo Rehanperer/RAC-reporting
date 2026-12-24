@@ -1,7 +1,13 @@
-import type { ReportData, TemplateMetadata } from './types.js';
+import type {
+  CollaboratorPresence,
+  LockableSectionKey,
+  ReportData,
+  TemplateMetadata,
+} from './types.js';
 import { computeReportTotals } from './types.js';
 import { runPreSubmissionAudit } from './audit.js';
 import { richTextToPlainText } from './richText.js';
+import { getLockedSectionKeys, isFullReportLocked } from './collab.js';
 
 export type WritingStyleId =
   | 'district_citation'
@@ -70,11 +76,25 @@ export interface AiChatHistoryMessage {
   }>;
 }
 
+export interface AiMultitaskSnapshot {
+  openTabsCount: number;
+  leftDock: string | null;
+  rightDock: string | null;
+  bottomDock: string | null;
+  floatingWindows: string[];
+}
+
 export interface AiWorkspaceSnapshot {
   activeSection: string;
   appMode: 'data' | 'design';
   focusMode: boolean;
   memberName?: string;
+  locks?: {
+    reportLocked: { lockedBy: string; role?: string; note?: string } | null;
+    lockedSections: LockableSectionKey[];
+  };
+  multitasking?: AiMultitaskSnapshot;
+  collaborators?: Array<{ memberName: string; activeSection: string }>;
   activeReport: {
     id: string;
     title: string;
@@ -176,16 +196,31 @@ export function buildWorkspaceSnapshot(params: {
   directoryMembers: string[];
   directoryClubs: string[];
   directoryPartners: string[];
+  multitasking?: AiMultitaskSnapshot;
+  collaborators?: CollaboratorPresence[];
 }): AiWorkspaceSnapshot {
   const { activeReport: r, reports, metadata } = params;
   const totals = computeReportTotals(r);
   const audit = runPreSubmissionAudit(r);
+  const fullLock = isFullReportLocked(r);
+  const lockedSections = getLockedSectionKeys(r);
 
   return {
     activeSection: params.activeSection,
     appMode: params.appMode,
     focusMode: params.focusMode,
     memberName: params.memberName,
+    locks: {
+      reportLocked: fullLock
+        ? { lockedBy: fullLock.lockedBy, role: fullLock.role, note: fullLock.note }
+        : null,
+      lockedSections,
+    },
+    multitasking: params.multitasking,
+    collaborators: (params.collaborators ?? [])
+      .filter((c) => !c.isSelf)
+      .slice(0, 10)
+      .map((c) => ({ memberName: c.memberName, activeSection: c.activeSection })),
     activeReport: {
       id: r.id,
       title: r.title,
@@ -527,7 +562,7 @@ export const GROQ_AI_TOOLS = [
     function: {
       name: 'navigate_workspace',
       description:
-        'Navigate to a specific report section or change app view mode (Data Entry, Design Mode, Focus/Zen Mode, or Light/Dark/System theme).',
+        'Navigate to a specific report section or change app view mode (Data Entry, Design Mode, Focus/Zen Mode, Left Sidebar visibility, Light/Dark/System theme, or pull latest cloud updates).',
       parameters: {
         type: 'object',
         properties: {
@@ -537,8 +572,156 @@ export const GROQ_AI_TOOLS = [
           },
           appMode: { type: 'string', enum: ['data', 'design'] },
           focusMode: { type: 'boolean' },
+          sidebarOpen: { type: 'boolean', description: 'Show or collapse the left sections sidebar' },
           theme: { type: 'string', enum: ['light', 'dark', 'system'] },
+          syncCloud: { type: 'boolean', description: 'Pull latest club reports from Neon cloud workspace' },
         },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'control_multitasking',
+      description:
+        'Control desktop multitasking: toggle or open side-by-side Split Screen (comparing another report or another section of the same report), switch workspace layout presets (Classic Studio, Dual Split Compare, Triple AI Studio, Audit & Notes Desk, Clean Focus), dock/undock side or bottom panes, open/close/tile/snap floating windows (Scratchpad Notes, Preview, AI Copilot, Directory, Live Audit, Split Editor), open/close multi-report tabs, or reset layout.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: [
+              'toggle_split',
+              'open_split',
+              'apply_preset',
+              'dock_pane',
+              'close_dock',
+              'open_floating',
+              'close_floating',
+              'tile_windows',
+              'snap_floating',
+              'open_tab',
+              'close_tab',
+              'reset_layout',
+            ],
+          },
+          preset: {
+            type: 'string',
+            enum: ['classic', 'dual_compare', 'triple_ai', 'audit_desk', 'clean_focus'],
+            description: 'Workspace layout preset when action is apply_preset',
+          },
+          paneKind: {
+            type: 'string',
+            enum: ['secondary_editor', 'preview', 'ai', 'scratchpad', 'directory', 'audit'],
+            description: 'Window/pane type for dock_pane, open_floating, or close_floating',
+          },
+          slot: {
+            type: 'string',
+            enum: ['left', 'right', 'bottom'],
+            description: 'Dock position for open_split, dock_pane, or close_dock (default right)',
+          },
+          reportQuery: {
+            type: 'string',
+            description: 'Partial project name/title or ID when opening a specific report in split screen or a tab',
+          },
+          targetSection: {
+            type: 'string',
+            enum: ['cover', 'sec01', 'sec02', 'sec03', 'sec04', 'sec05', 'sec06', 'sec07', 'sec08', 'summary'],
+            description: 'Section to show inside the split screen pane',
+          },
+          snapSide: {
+            type: 'string',
+            enum: [
+              'float-left',
+              'float-right',
+              'float-top-left',
+              'float-top-right',
+              'float-bottom-left',
+              'float-bottom-right',
+              'maximize',
+            ],
+            description: 'Where to snap the active floating window when action is snap_floating',
+          },
+        },
+        required: ['action'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'manage_locks_and_history',
+      description:
+        'Manage governance locks, Version History ("Time Machine") checkpoints, and Activity Audit Trail: lock or unlock any individual section (e.g. Treasurer locks sec04 Finance), approve & lock or unlock the entire report, save a named checkpoint snapshot, or open the Version History / Activity Audit Trail modal.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: [
+              'lock_section',
+              'unlock_section',
+              'lock_report',
+              'unlock_report',
+              'save_checkpoint',
+              'open_history',
+              'open_activity',
+            ],
+          },
+          section: {
+            type: 'string',
+            enum: [
+              'cover',
+              'sec01',
+              'sec02',
+              'sec03',
+              'sec04',
+              'sec05',
+              'sec06',
+              'sec07',
+              'sec08',
+              'summary',
+              'design',
+            ],
+            description: 'Target section for lock_section or unlock_section',
+          },
+          role: {
+            type: 'string',
+            description: 'Role badge e.g. Treasurer, Secretary, Project Chair, President',
+          },
+          note: {
+            type: 'string',
+            description: 'Optional sign-off note for locking, or custom checkpoint label for save_checkpoint',
+          },
+        },
+        required: ['action'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'bulk_import_table',
+      description:
+        'Open the Smart Excel / Google Sheets Bulk Paste modal for a table, OR directly parse & import raw pasted spreadsheet TSV/CSV data into Committee, Rotaract Attendance, Other Attendance, Incomes, Expenses, or PR Links (with automatic date, currency, URL normalization and Club Directory role auto-fill).',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: {
+            type: 'string',
+            enum: ['committee', 'rotaractAttendance', 'otherAttendance', 'incomes', 'expenses', 'prLinks'],
+          },
+          mode: {
+            type: 'string',
+            enum: ['open_modal', 'append', 'replace'],
+            description: 'Use "open_modal" to open the interactive bulk paste UI, or "append"/"replace" when rawData is provided.',
+          },
+          rawData: {
+            type: 'string',
+            description: 'Raw TSV/CSV spreadsheet text pasted by the user to parse and import immediately.',
+          },
+        },
+        required: ['target'],
       },
     },
   },
@@ -578,13 +761,26 @@ export const GROQ_AI_TOOLS = [
     type: 'function',
     function: {
       name: 'open_app_modal',
-      description: 'Open an application tool modal (Reports manager, Import Word DOCX, Club Directory, Shortcuts, Guide, or load the Sample Practice Report).',
+      description:
+        'Open an application tool modal (Reports manager, Import Word DOCX, Club Directory, Smart Audit, Command Palette ⌘K, Version History, Activity Audit Trail, Excel Bulk Importer, Shortcuts, Interactive Guide, or load the Sample Practice Report).',
       parameters: {
         type: 'object',
         properties: {
           modal: {
             type: 'string',
-            enum: ['reports', 'import_docx', 'directory', 'audit', 'shortcuts', 'guide', 'load_sample'],
+            enum: [
+              'reports',
+              'import_docx',
+              'directory',
+              'audit',
+              'command_palette',
+              'history',
+              'activity',
+              'bulk_import',
+              'shortcuts',
+              'guide',
+              'load_sample',
+            ],
           },
         },
         required: ['modal'],
@@ -667,8 +863,10 @@ ${styleSpec.guidance}
 - Never fabricate specific names, exact financial figures, URLs, or exact attendance counts the user didn't give you.
 
 ## App Control & Tool Execution Rules
-- You have REAL tools that directly mutate the open report, switch reports, create/duplicate reports, navigate sections, toggle Design/Focus/Theme, run Smart Audit + Auto-Fix, open modals, and export DOCX/PDF/JSON.
-- Whenever the user asks you to perform an action ("switch to The Pink Tag", "export as Word", "create a new report", "fill Section 02", "auto-pick SDGs", "polish my writing", "open Design Mode", "parse these WhatsApp notes"), **call the corresponding tool(s) immediately**—do not just explain which button to click!
+- You have REAL tools that directly mutate the open report, switch/create/duplicate reports, navigate sections, toggle Design/Focus/Sidebar/Theme, sync cloud, control **Multitasking** (split-screen comparing two reports or two sections, 5 layout presets: Classic Studio / Dual Split Compare / Triple AI Studio / Audit & Notes Desk / Clean Focus, docking/undocking panes, opening/tiling/snapping floating windows like Scratchpad Notes or Live Preview, opening/closing report tabs), manage **Section & Report Locks + Version History / Activity Audit Trail** (lock Finance as Treasurer, approve & lock full report as Secretary, save named checkpoints, open Time Machine diff or Activity Log), run **Smart Excel/Sheets Bulk Import** (either open the interactive Bulk Paste modal or directly parse raw pasted CSV/TSV), open the **⌘K Command Palette**, run Smart Audit + Auto-Fix, and export DOCX/PDF/JSON.
+- Whenever the user asks you to perform an action ("split screen with The Pink Tag", "put Finance side by side", "open scratchpad", "switch to Triple AI layout", "tile windows", "lock finance as treasurer", "save a checkpoint before review", "open version history", "who else is editing this?", "open bulk paste for expenses", "open command palette", "export as Word", "auto-pick SDGs", "polish my writing"), **call the corresponding tool(s) immediately**—do not just tell them which button to click!
+- Check \`locks\` in Live Workspace Context: if a section or the full report is locked, do not claim you edited it—explain who locked it and offer to unlock it if they ask.
+- Use \`collaborators\` in Live Workspace Context to answer live presence questions ("who else is on this report?").
 - Use EXACT values from \`templateOptions\` for \`avenue\`, \`secondaryAvenue\`, \`rotaryFocusArea1..3\`, \`phase\`, and \`paid\`.
 - When generating Instagram/LinkedIn PR captions or Sponsor Thank-You Emails, wrap each copy-ready asset in a fenced \`\`\`text code block so the user gets a 1-click Copy button.
 
@@ -679,6 +877,9 @@ ${JSON.stringify({
   appMode: snapshot.appMode,
   focusMode: snapshot.focusMode,
   memberName: snapshot.memberName,
+  locks: snapshot.locks,
+  multitasking: snapshot.multitasking,
+  collaborators: snapshot.collaborators,
   activeReport: compactActive,
   totals: snapshot.totals,
   audit: snapshot.audit,

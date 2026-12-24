@@ -1,7 +1,9 @@
 import {
+  type ClubDirectory,
   type CurrencyCode,
   type DesignConfig,
   type DropdownOption,
+  type LockableSectionKey,
   type ReportData,
   type TemplateMetadata,
 } from '../../../../shared/types';
@@ -12,6 +14,19 @@ import {
   getActiveSectionLock,
   isFullReportLocked,
 } from '../../../../shared/collab';
+import {
+  BULK_TABLE_META,
+  analyzeBulkPaste,
+  buildBulkImportRows,
+  type BulkImportPreviewResult,
+  type BulkTableTarget,
+} from '../../../../shared/bulkImport';
+import type {
+  DockSlot,
+  SnapZone,
+  WindowKind,
+  WorkspacePresetId,
+} from '../multitask/windowTypes';
 
 export type AiSectionId =
   | 'cover'
@@ -38,13 +53,16 @@ export interface AiActionContext {
   activeReport: ReportData;
   reports: ReportData[];
   metadata: TemplateMetadata | null;
+  directory?: ClubDirectory;
   updateActiveReport: (updater: (prev: ReportData) => ReportData) => void;
   handleUpdateDesign: (next: DesignConfig) => void;
   handleResetDesign: () => void;
   selectSection: (secId: AiSectionId) => void;
   setAppMode: (mode: 'data' | 'design') => void;
   setFocusMode: (focus: boolean) => void;
+  setSidebarOpen?: (open: boolean) => void;
   setTheme: (pref: 'light' | 'dark' | 'system') => void;
+  syncCloud?: () => Promise<void>;
   switchToReport: (rep: ReportData) => Promise<void>;
   createNewReport: (initial?: Partial<ReportData>) => Promise<ReportData | null>;
   duplicateCurrentReport: () => Promise<void>;
@@ -53,8 +71,44 @@ export interface AiActionContext {
   exportJson: () => void;
   runAutoFix: () => void;
   openModal: (
-    modal: 'reports' | 'import_docx' | 'directory' | 'audit' | 'shortcuts' | 'guide' | 'load_sample'
+    modal:
+      | 'reports'
+      | 'import_docx'
+      | 'directory'
+      | 'audit'
+      | 'command_palette'
+      | 'history'
+      | 'activity'
+      | 'bulk_import'
+      | 'shortcuts'
+      | 'guide'
+      | 'load_sample'
   ) => void;
+  multitask?: {
+    toggleSplitEditor: () => void;
+    openSplitWith: (opts: { reportId?: string; section?: AiSectionId; slot?: DockSlot }) => void;
+    applyPreset: (preset: WorkspacePresetId) => void;
+    dockPane: (slot: DockSlot, kind: WindowKind, opts?: { reportId?: string; section?: AiSectionId }) => void;
+    closeDock: (slot: DockSlot) => void;
+    openFloating: (kind: WindowKind, opts?: { reportId?: string; section?: AiSectionId }) => void;
+    closeFloatingByKind: (kind: WindowKind) => void;
+    tileWindows: () => void;
+    snapActiveFloating: (zone: SnapZone) => void;
+    openReportTab: (reportId: string) => void;
+    closeReportTab: (reportId: string) => void;
+    resetLayout: () => void;
+  };
+  governance?: {
+    lockSection: (section: LockableSectionKey, role?: string, note?: string) => void;
+    unlockSection: (section: LockableSectionKey) => void;
+    toggleReportLock: (lock: boolean, role?: string, note?: string) => void;
+    saveCheckpoint: (label?: string) => Promise<void>;
+    openHistory: (tab: 'history' | 'activity') => void;
+  };
+  bulkImport?: {
+    openModal: (target: BulkTableTarget) => void;
+    applyRows: (mode: 'append' | 'replace', result: BulkImportPreviewResult) => void;
+  };
 }
 
 function uid(prefix: string, idx: number): string {
@@ -566,9 +620,17 @@ export async function executeAiAction(
           ctx.setFocusMode(args.focusMode);
           actions.push(args.focusMode ? 'Focus Mode ON' : 'Focus Mode OFF');
         }
+        if (typeof args.sidebarOpen === 'boolean' && ctx.setSidebarOpen) {
+          ctx.setSidebarOpen(args.sidebarOpen);
+          actions.push(args.sidebarOpen ? 'Sidebar shown' : 'Sidebar hidden');
+        }
         if (args.theme === 'light' || args.theme === 'dark' || args.theme === 'system') {
           ctx.setTheme(args.theme);
           actions.push(`Theme: ${args.theme}`);
+        }
+        if (args.syncCloud && ctx.syncCloud) {
+          await ctx.syncCloud();
+          actions.push('Synced latest from cloud');
         }
         return {
           id: call.id,
@@ -577,6 +639,427 @@ export async function executeAiAction(
           label: 'Workspace updated',
           detail: actions.join(' · ') || 'Navigated',
           mutatedReport: false,
+        };
+      }
+
+      case 'control_multitasking': {
+        if (!ctx.multitask) {
+          return {
+            id: call.id,
+            tool: call.name,
+            ok: false,
+            label: 'Multitasking unavailable',
+            detail: 'Multitasking controls are not mounted in this view.',
+            mutatedReport: false,
+          };
+        }
+        const action = String(args.action || '');
+        const slot: DockSlot =
+          args.slot === 'left' || args.slot === 'bottom' ? args.slot : 'right';
+        const targetSec = typeof args.targetSection === 'string' ? (args.targetSection as AiSectionId) : undefined;
+        const rawQuery = typeof args.reportQuery === 'string' ? args.reportQuery.trim().toLowerCase() : '';
+        const matchedReport = rawQuery
+          ? ctx.reports.find(
+              (r) =>
+                r.id === rawQuery ||
+                (r.projectName || '').toLowerCase().includes(rawQuery) ||
+                (r.title || '').toLowerCase().includes(rawQuery)
+            )
+          : undefined;
+
+        switch (action) {
+          case 'toggle_split':
+            ctx.setAppMode('data');
+            ctx.setFocusMode(false);
+            ctx.multitask.toggleSplitEditor();
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: 'Toggled Split Screen',
+              detail: 'Side-by-side Split Editor updated',
+              mutatedReport: false,
+            };
+
+          case 'open_split': {
+            ctx.setAppMode('data');
+            ctx.setFocusMode(false);
+            ctx.multitask.openSplitWith({
+              reportId: matchedReport?.id,
+              section: targetSec,
+              slot,
+            });
+            const repLabel = matchedReport
+              ? matchedReport.projectName || matchedReport.title
+              : 'current report';
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: `Opened Split Screen (${slot})`,
+              detail: `${repLabel}${targetSec ? ` · ${targetSec}` : ''}`,
+              mutatedReport: false,
+            };
+          }
+
+          case 'apply_preset': {
+            const preset = (args.preset as WorkspacePresetId) || 'classic';
+            ctx.setAppMode('data');
+            ctx.setFocusMode(false);
+            ctx.multitask.applyPreset(preset);
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: `Applied Layout Preset: ${preset.replace(/_/g, ' ')}`,
+              detail: 'Workspace panes rearranged cleanly',
+              mutatedReport: false,
+            };
+          }
+
+          case 'dock_pane': {
+            const kind = (args.paneKind as WindowKind) || 'preview';
+            ctx.setAppMode('data');
+            ctx.setFocusMode(false);
+            ctx.multitask.dockPane(slot, kind, {
+              reportId: matchedReport?.id,
+              section: targetSec,
+            });
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: `Docked ${kind.replace(/_/g, ' ')} to ${slot}`,
+              detail: 'Split pane updated',
+              mutatedReport: false,
+            };
+          }
+
+          case 'close_dock':
+            ctx.multitask.closeDock(slot);
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: `Closed ${slot} docked pane`,
+              detail: 'Workspace freed up',
+              mutatedReport: false,
+            };
+
+          case 'open_floating': {
+            const kind = (args.paneKind as WindowKind) || 'scratchpad';
+            ctx.multitask.openFloating(kind, {
+              reportId: matchedReport?.id,
+              section: targetSec,
+            });
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: `Opened floating ${kind.replace(/_/g, ' ')} window`,
+              detail: 'Draggable & resizable window active',
+              mutatedReport: false,
+            };
+          }
+
+          case 'close_floating': {
+            const kind = (args.paneKind as WindowKind) || 'scratchpad';
+            ctx.multitask.closeFloatingByKind(kind);
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: `Closed floating ${kind.replace(/_/g, ' ')} window`,
+              detail: 'Done',
+              mutatedReport: false,
+            };
+          }
+
+          case 'tile_windows':
+            ctx.multitask.tileWindows();
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: 'Tiled floating windows',
+              detail: 'Auto-arranged into clean grid',
+              mutatedReport: false,
+            };
+
+          case 'snap_floating': {
+            const side = (args.snapSide as SnapZone) || 'float-right';
+            ctx.multitask.snapActiveFloating(side);
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: `Snapped active window (${side})`,
+              detail: 'Done',
+              mutatedReport: false,
+            };
+          }
+
+          case 'open_tab': {
+            if (!matchedReport) {
+              return {
+                id: call.id,
+                tool: call.name,
+                ok: false,
+                label: 'Report tab not found',
+                detail: `No saved report matched "${args.reportQuery || ''}".`,
+                mutatedReport: false,
+              };
+            }
+            ctx.multitask.openReportTab(matchedReport.id);
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: `Opened "${matchedReport.projectName || matchedReport.title}" in a tab`,
+              detail: 'Added to tab bar',
+              mutatedReport: false,
+            };
+          }
+
+          case 'close_tab': {
+            const closeId = matchedReport?.id || ctx.activeReport.id;
+            ctx.multitask.closeReportTab(closeId);
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: 'Closed report tab',
+              detail: 'Report remains safely saved',
+              mutatedReport: false,
+            };
+          }
+
+          case 'reset_layout':
+            ctx.setAppMode('data');
+            ctx.setFocusMode(false);
+            ctx.multitask.resetLayout();
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: 'Reset workspace layout',
+              detail: 'Restored Classic Studio split',
+              mutatedReport: false,
+            };
+
+          default:
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: false,
+              label: `Unknown multitasking action: ${action}`,
+              detail: 'Skipped',
+              mutatedReport: false,
+            };
+        }
+      }
+
+      case 'manage_locks_and_history': {
+        if (!ctx.governance) {
+          return {
+            id: call.id,
+            tool: call.name,
+            ok: false,
+            label: 'Governance tools unavailable',
+            detail: 'Not mounted',
+            mutatedReport: false,
+          };
+        }
+        const action = String(args.action || '');
+        const sec = (args.section as LockableSectionKey) || 'sec04';
+        const role = typeof args.role === 'string' && args.role.trim() ? args.role.trim() : undefined;
+        const note = typeof args.note === 'string' && args.note.trim() ? args.note.trim() : undefined;
+
+        switch (action) {
+          case 'lock_section':
+            ctx.governance.lockSection(sec, role, note);
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: `Locked ${LOCKABLE_SECTION_LABELS[sec] || sec}`,
+              detail: `${role ? `${role} · ` : ''}${note || 'Read-only protection active'}`,
+              mutatedReport: true,
+            };
+          case 'unlock_section':
+            ctx.governance.unlockSection(sec);
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: `Unlocked ${LOCKABLE_SECTION_LABELS[sec] || sec}`,
+              detail: 'Section is editable again',
+              mutatedReport: true,
+            };
+          case 'lock_report':
+            ctx.governance.toggleReportLock(true, role || 'Secretary', note || 'Approved & finalized');
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: 'Approved & Locked Entire Report',
+              detail: 'Export & PDF stay available; edits are blocked',
+              mutatedReport: true,
+            };
+          case 'unlock_report':
+            ctx.governance.toggleReportLock(false);
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: 'Unlocked Report',
+              detail: 'Report is editable again',
+              mutatedReport: true,
+            };
+          case 'save_checkpoint':
+            await ctx.governance.saveCheckpoint(note);
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: 'Saved Version History Checkpoint',
+              detail: note || 'Named restore point saved',
+              mutatedReport: false,
+            };
+          case 'open_history':
+            ctx.governance.openHistory('history');
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: 'Opened Version History (Time Machine)',
+              detail: 'Compare diffs or restore any snapshot',
+              mutatedReport: false,
+            };
+          case 'open_activity':
+            ctx.governance.openHistory('activity');
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: 'Opened Activity Audit Trail',
+              detail: 'Viewing chronological club activity',
+              mutatedReport: false,
+            };
+          default:
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: false,
+              label: `Unknown governance action: ${action}`,
+              detail: 'Skipped',
+              mutatedReport: false,
+            };
+        }
+      }
+
+      case 'bulk_import_table': {
+        const target = (args.target as BulkTableTarget) || 'committee';
+        const rawData = typeof args.rawData === 'string' ? args.rawData.trim() : '';
+        const mode = args.mode === 'replace' ? 'replace' : args.mode === 'append' ? 'append' : rawData ? 'append' : 'open_modal';
+
+        if (!rawData || mode === 'open_modal') {
+          if (ctx.bulkImport) {
+            ctx.bulkImport.openModal(target);
+            return {
+              id: call.id,
+              tool: call.name,
+              ok: true,
+              label: `Opened Excel / Sheets Bulk Paste (${BULK_TABLE_META[target]?.title || target})`,
+              detail: 'Paste rows or upload CSV/TSV to import',
+              mutatedReport: false,
+            };
+          }
+          ctx.openModal('bulk_import');
+          return {
+            id: call.id,
+            tool: call.name,
+            ok: true,
+            label: 'Opened Excel / Sheets Bulk Paste',
+            detail: target,
+            mutatedReport: false,
+          };
+        }
+
+        const secKey: LockableSectionKey =
+          target === 'incomes' || target === 'expenses'
+            ? 'sec04'
+            : target === 'prLinks'
+              ? 'sec05'
+              : 'sec03';
+        const secLock = getActiveSectionLock(ctx.activeReport, secKey);
+        if (secLock) {
+          return {
+            id: call.id,
+            tool: call.name,
+            ok: false,
+            label: `Skipped — ${LOCKABLE_SECTION_LABELS[secKey]} is locked`,
+            detail: `Locked by ${secLock.entry.lockedBy}. Unlock it first to bulk import.`,
+            mutatedReport: false,
+          };
+        }
+
+        const parsed = analyzeBulkPaste(rawData, target);
+        const built = buildBulkImportRows({
+          target,
+          rows: parsed.rows,
+          mapping: parsed.suggestedMapping,
+          directory: ctx.directory,
+        });
+        if (built.validCount === 0) {
+          return {
+            id: call.id,
+            tool: call.name,
+            ok: false,
+            label: 'No valid rows found in pasted data',
+            detail: 'Try opening the interactive Bulk Paste modal to map columns manually.',
+            mutatedReport: false,
+          };
+        }
+        if (ctx.bulkImport) {
+          ctx.bulkImport.applyRows(mode, built);
+        } else {
+          // Direct fallback mutation if bulkImport hook is omitted in unit tests
+          ctx.updateActiveReport((prev) => {
+            if (target === 'committee' && built.committee) {
+              const existing = prev.committee.filter((m) => m.name.trim() || m.role.trim());
+              return { ...prev, committee: mode === 'replace' ? built.committee : [...existing, ...built.committee] };
+            }
+            if (target === 'rotaractAttendance' && built.attendance) {
+              const existing = prev.rotaractAttendance.filter((a) => a.clubName.trim() || a.count.trim());
+              return { ...prev, rotaractAttendance: mode === 'replace' ? built.attendance : [...existing, ...built.attendance] };
+            }
+            if (target === 'otherAttendance' && built.attendance) {
+              const existing = prev.otherAttendance.filter((a) => a.clubName.trim() || a.count.trim());
+              return { ...prev, otherAttendance: mode === 'replace' ? built.attendance : [...existing, ...built.attendance] };
+            }
+            if (target === 'incomes' && built.finance) {
+              const existing = prev.incomes.filter((f) => f.what.trim() || f.amount.trim());
+              return { ...prev, incomes: mode === 'replace' ? built.finance : [...existing, ...built.finance] };
+            }
+            if (target === 'expenses' && built.finance) {
+              const existing = prev.expenses.filter((f) => f.what.trim() || f.amount.trim());
+              return { ...prev, expenses: mode === 'replace' ? built.finance : [...existing, ...built.finance] };
+            }
+            if (target === 'prLinks' && built.prLinks) {
+              const existing = prev.prLinks.filter((l) => l.url.trim());
+              return { ...prev, prLinks: mode === 'replace' ? built.prLinks : [...existing, ...built.prLinks] };
+            }
+            return prev;
+          });
+        }
+        return {
+          id: call.id,
+          tool: call.name,
+          ok: true,
+          label: `Bulk imported ${built.validCount} row(s) into ${BULK_TABLE_META[target].title}`,
+          detail: built.notes.join(' · ') || `${mode === 'replace' ? 'Replaced' : 'Appended'} cleanly`,
+          mutatedReport: true,
         };
       }
 
@@ -651,6 +1134,10 @@ export async function executeAiAction(
           | 'import_docx'
           | 'directory'
           | 'audit'
+          | 'command_palette'
+          | 'history'
+          | 'activity'
+          | 'bulk_import'
           | 'shortcuts'
           | 'guide'
           | 'load_sample';
@@ -660,6 +1147,10 @@ export async function executeAiAction(
           import_docx: 'Import Word (.docx) Modal',
           directory: 'Club Directory',
           audit: 'Smart Pre-Submission Audit',
+          command_palette: 'Global Command Palette (⌘K)',
+          history: 'Version History (Time Machine)',
+          activity: 'Activity Audit Trail',
+          bulk_import: 'Smart Excel / Sheets Bulk Importer',
           shortcuts: 'Keyboard Shortcuts',
           guide: 'Interactive Guide',
           load_sample: 'Sample Practice Report',
