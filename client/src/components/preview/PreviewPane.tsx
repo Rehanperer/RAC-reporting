@@ -514,9 +514,15 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
               <div style={{ fontWeight: 700, marginBottom: 4 }}>Selected SDGs ({totals.sdgsMetCount})</div>
               <div style={{ fontSize: 12, marginBottom: 10 }}>{totals.sdgsMetSummary || 'None selected'}</div>
               <div style={{ fontWeight: 700, marginBottom: 4 }}>Rotary Focus Areas</div>
-              <div style={{ fontSize: 12 }}>
+              <div style={{ fontSize: 12, marginBottom: report.otherGoals.trim() ? 10 : 0 }}>
                 {report.rotaryFocusAreas.filter(Boolean).join(' • ') || 'None selected'}
               </div>
+              {report.otherGoals.trim() && (
+                <>
+                  <div style={{ fontWeight: 700, marginBottom: 4 }}>Other Goals</div>
+                  <div style={boxStyle}>{report.otherGoals}</div>
+                </>
+              )}
             </div>
 
             {/* PAGE 4: SECTION 03 */}
@@ -745,24 +751,31 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
               {report.photos.length === 0 ? (
                 <div style={{ color: '#6b7280', fontStyle: 'italic', fontSize: 12.5 }}>No photographs added yet.</div>
               ) : (
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: report.photoPreset >= 4 ? '1fr 1fr' : '1fr',
-                    gap: 12,
-                  }}
-                >
-                  {report.photos.slice(0, 6).map((p) => (
-                    <div key={p.id} style={{ textAlign: 'center' }}>
-                      <img
-                        src={p.dataUrl}
-                        alt={p.caption || p.fileName}
-                        style={{ maxWidth: '100%', maxHeight: 220, objectFit: 'contain', borderRadius: 3 }}
-                      />
-                      {p.caption && <div style={{ fontSize: 11, fontStyle: 'italic', marginTop: 4 }}>{p.caption}</div>}
+                <>
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: report.photoPreset >= 4 ? '1fr 1fr' : '1fr',
+                      gap: 12,
+                    }}
+                  >
+                    {report.photos.slice(0, 12).map((p) => (
+                      <div key={p.id} style={{ textAlign: 'center' }}>
+                        <img
+                          src={p.dataUrl}
+                          alt={p.caption || p.fileName}
+                          style={{ maxWidth: '100%', maxHeight: 220, objectFit: 'contain', borderRadius: 3 }}
+                        />
+                        {p.caption && <div style={{ fontSize: 11, fontStyle: 'italic', marginTop: 4 }}>{p.caption}</div>}
+                      </div>
+                    ))}
+                  </div>
+                  {report.photos.length > 12 && (
+                    <div style={{ marginTop: 10, fontSize: 11.5, color: '#475569', textAlign: 'center', fontStyle: 'italic' }}>
+                      + {report.photos.length - 12} more photo(s) — view &amp; manage all in Section 08 and full DOCX export.
                     </div>
-                  ))}
-                </div>
+                  )}
+                </>
               )}
             </div>
 

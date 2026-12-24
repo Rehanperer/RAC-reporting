@@ -342,3 +342,65 @@ export async function processImageUpload(
 
   throw new Error(`Unsupported image format: ${file.name}`);
 }
+
+export async function importDocxReportFile(
+  file: File,
+  reportId: string,
+  metadata?: TemplateMetadata | null,
+  onProgress?: (status: string) => void
+): Promise<import('../../../shared/docx/docxImporterCore').ImportedDocxResult> {
+  onProgress?.('Reading Word document XML & tables...');
+  const [buf, { importReportFromDocxBytes }] = await Promise.all([
+    file.arrayBuffer(),
+    import('../../../shared/docx/docxImporterCore'),
+  ]);
+
+  const imported = await importReportFromDocxBytes(buf, file.name, reportId, metadata);
+
+  if (imported.report.photos.length > 0) {
+    const cloudBlob = isBlobUploadEnabled();
+    onProgress?.(
+      cloudBlob
+        ? `Optimizing & uploading ${imported.report.photos.length} extracted photo(s) to cloud...`
+        : `Optimizing ${imported.report.photos.length} extracted photo(s)...`
+    );
+
+    const processedPhotos = [];
+    for (let i = 0; i < imported.report.photos.length; i++) {
+      const ph = imported.report.photos[i];
+      const needsReencode =
+        cloudBlob ||
+        ph.mimeType === 'image/bmp' ||
+        ph.mimeType === 'image/gif' ||
+        ph.naturalWidth > MAX_IMAGE_DIM ||
+        ph.naturalHeight > MAX_IMAGE_DIM ||
+        ph.dataUrl.length > 750_000;
+
+      if (!needsReencode) {
+        processedPhotos.push(ph);
+        continue;
+      }
+
+      try {
+        const res = await fetch(ph.dataUrl);
+        const blob = await res.blob();
+        const preserveAlpha = ph.mimeType === 'image/png';
+        const optimized = await decodeAndCompressInBrowser(blob, ph.fileName, preserveAlpha);
+        processedPhotos.push({
+          ...ph,
+          dataUrl: optimized.dataUrl,
+          mimeType: optimized.mimeType,
+          naturalWidth: optimized.naturalWidth,
+          naturalHeight: optimized.naturalHeight,
+          fileName: optimized.fileName,
+        });
+      } catch {
+        // Keep original extracted dataUrl if browser canvas re-encode fails
+        processedPhotos.push(ph);
+      }
+    }
+    imported.report.photos = processedPhotos;
+  }
+
+  return imported;
+}

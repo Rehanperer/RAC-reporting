@@ -3,6 +3,7 @@ import {
   Download,
   Rocket,
   FilePlus2,
+  FileUp,
   Copy,
   Trash2,
   Sun,
@@ -120,6 +121,11 @@ const AuditModal = lazy(() =>
 const KeyboardShortcutsModal = lazy(() =>
   import('./components/onboarding/KeyboardShortcutsModal').then((m) => ({
     default: m.KeyboardShortcutsModal,
+  }))
+);
+const ImportDocxModal = lazy(() =>
+  import('./components/import/ImportDocxModal').then((m) => ({
+    default: m.ImportDocxModal,
   }))
 );
 
@@ -249,6 +255,7 @@ export const App: React.FC = () => {
   const [exporting, setExporting] = useState(false);
   const [rocketState, setRocketState] = useState<RocketLaunchState | null>(null);
   const [showReportsModal, setShowReportsModal] = useState(false);
+  const [showImportDocxModal, setShowImportDocxModal] = useState(false);
   const [showDirectoryModal, setShowDirectoryModal] = useState(false);
   const [showWelcomeModal, setShowWelcomeModal] = useState(false);
   const [showHelpModal, setShowHelpModal] = useState(false);
@@ -689,6 +696,11 @@ export const App: React.FC = () => {
           setShowShortcutsModal(false);
           return;
         }
+        if (showImportDocxModal) {
+          e.preventDefault();
+          setShowImportDocxModal(false);
+          return;
+        }
         if (showHelpModal) {
           e.preventDefault();
           setShowHelpModal(false);
@@ -759,6 +771,11 @@ export const App: React.FC = () => {
         if (lower === 'k') {
           e.preventDefault();
           setShowReportsModal((o) => !o);
+          return;
+        }
+        if (lower === 'i' && e.shiftKey) {
+          e.preventDefault();
+          setShowImportDocxModal((o) => !o);
           return;
         }
         if (e.key === '\\') {
@@ -995,6 +1012,7 @@ export const App: React.FC = () => {
     showAccurateModal,
     showDirectoryModal,
     showHelpModal,
+    showImportDocxModal,
     showMemberMenu,
     showReportsModal,
     showShortcutsModal,
@@ -1264,6 +1282,49 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleConfirmImportedDocx = async (
+    imported: import('../../shared/docx/docxImporterCore').ImportedDocxResult
+  ) => {
+    let saved = imported.report;
+    if (isCloudMode) {
+      try {
+        const prepared = await liftInlineImagesToBlob(saved);
+        saved = await cloudSaveReport(prepared, { force: true });
+      } catch (err) {
+        if ((err as Error).message === 'SESSION_EXPIRED') {
+          handleSessionExpired();
+          return;
+        }
+        throw err;
+      }
+    }
+    await saveReport(saved);
+    await setMeta('activeReportId', saved.id);
+
+    const { directory: nextDir, changed } = mergeReportsIntoDirectory(directoryRef.current, [saved]);
+    if (changed) {
+      setDirectory(nextDir);
+      await saveClubDirectory(nextDir);
+      if (isCloudMode) {
+        void cloudSaveDirectory(nextDir).catch(() => {});
+      }
+    }
+
+    setReports((prev) => [saved, ...prev]);
+    setActiveReport(saved);
+    setSyncConflict(null);
+    setDesignPast([]);
+    setDesignFuture([]);
+    setAppMode('data');
+    setFocusMode(false);
+    selectSection('sec01');
+    setShowImportDocxModal(false);
+    setShowReportsModal(false);
+    const photoNote =
+      imported.summary.photosCount > 0 ? ` + ${imported.summary.photosCount} photo(s)` : '';
+    notify(`Imported "${saved.projectName || saved.title}"${photoNote}.`);
+  };
+
   const handleSignOut = async (allDevices = false) => {
     setShowMemberMenu(false);
     try {
@@ -1491,6 +1552,14 @@ export const App: React.FC = () => {
               <PanelRight size={15} />
             </button>
           )}
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setShowImportDocxModal(true)}
+            title="Import an existing Word report (.docx) — Cmd/Ctrl + Shift + I"
+          >
+            <FileUp size={14} /> Import
+          </button>
           <button
             type="button"
             className="btn btn-sm"
@@ -1953,6 +2022,16 @@ export const App: React.FC = () => {
                     <RefreshCw size={13} className={refreshingCloud ? 'anim-spin' : ''} /> Refresh
                   </button>
                 )}
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setShowReportsModal(false);
+                    setShowImportDocxModal(true);
+                  }}
+                >
+                  <FileUp size={13} /> Import DOCX
+                </button>
                 <button type="button" className="btn btn-sm" onClick={() => jsonImportRef.current?.click()}>
                   <Upload size={13} /> Import JSON
                 </button>
@@ -2126,6 +2205,17 @@ export const App: React.FC = () => {
       {showShortcutsModal && (
         <Suspense fallback={null}>
           <KeyboardShortcutsModal onClose={() => setShowShortcutsModal(false)} />
+        </Suspense>
+      )}
+
+      {showImportDocxModal && (
+        <Suspense fallback={null}>
+          <ImportDocxModal
+            metadata={metadata}
+            newReportId={newReportId}
+            onConfirmImport={handleConfirmImportedDocx}
+            onClose={() => setShowImportDocxModal(false)}
+          />
         </Suspense>
       )}
 

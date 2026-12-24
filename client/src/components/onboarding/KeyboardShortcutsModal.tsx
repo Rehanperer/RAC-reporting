@@ -17,6 +17,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     items: [
       { keys: '⌘/Ctrl + S', label: 'Save / Sync report now' },
       { keys: '⌘/Ctrl + E', label: 'Audit & Export DOCX' },
+      { keys: '⌘/Ctrl + Shift + I', label: 'Import existing Word report (.docx)' },
       { keys: '⌘/Ctrl + Shift + E', label: 'Export JSON backup' },
       { keys: '⌘/Ctrl + P', label: 'Print / Save as PDF' },
       { keys: '⌘/Ctrl + K', label: 'Switch / Manage reports' },

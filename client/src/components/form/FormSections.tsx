@@ -257,6 +257,10 @@ export const FormSections: React.FC<FormSectionProps> = ({
               onChange={(e) => setField('avenue', e.target.value)}
             >
               <option value="">Select Avenue...</option>
+              {report.avenue &&
+                !(metadata?.avenues ?? []).some((o) => o.value === report.avenue) && (
+                  <option value={report.avenue}>{report.avenue}</option>
+                )}
               {(metadata?.avenues ?? []).map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {opt.displayText}
@@ -271,6 +275,10 @@ export const FormSections: React.FC<FormSectionProps> = ({
               value={report.secondaryAvenue}
               onChange={(e) => setField('secondaryAvenue', e.target.value)}
             >
+              {report.secondaryAvenue &&
+                !(metadata?.secondaryAvenues ?? []).some((o) => o.value === report.secondaryAvenue) && (
+                  <option value={report.secondaryAvenue}>{report.secondaryAvenue}</option>
+                )}
               {(metadata?.secondaryAvenues ?? []).map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {opt.displayText}
@@ -450,6 +458,12 @@ export const FormSections: React.FC<FormSectionProps> = ({
                       }}
                     >
                       <option value="">— Not applicable —</option>
+                      {report.sdgSelections[sdg.number] &&
+                        !sdg.options.some((o) => o.value === report.sdgSelections[sdg.number]) && (
+                          <option value={report.sdgSelections[sdg.number]}>
+                            {report.sdgSelections[sdg.number]}
+                          </option>
+                        )}
                       {sdg.options.map((opt) => (
                         <option key={opt.value} value={opt.value}>
                           {opt.displayText}
@@ -494,6 +508,12 @@ export const FormSections: React.FC<FormSectionProps> = ({
                   }}
                 >
                   <option value="">Choose an item...</option>
+                  {report.rotaryFocusAreas[idx] &&
+                    !(metadata?.rotaryFocusAreas ?? []).some((o) => o.value === report.rotaryFocusAreas[idx]) && (
+                      <option value={report.rotaryFocusAreas[idx]}>
+                        {report.rotaryFocusAreas[idx]}
+                      </option>
+                    )}
                   {(metadata?.rotaryFocusAreas ?? []).map((opt) => (
                     <option key={opt.value} value={opt.value}>
                       {opt.displayText}
@@ -1391,6 +1411,10 @@ export const FormSections: React.FC<FormSectionProps> = ({
                       }}
                     >
                       <option value="">Choose...</option>
+                      {row.phase &&
+                        !(metadata?.prPhases ?? []).some((o) => o.value === row.phase) && (
+                          <option value={row.phase}>{row.phase}</option>
+                        )}
                       {(metadata?.prPhases ?? []).map((opt) => (
                         <option key={opt.value} value={opt.value}>
                           {opt.displayText}
@@ -1412,6 +1436,10 @@ export const FormSections: React.FC<FormSectionProps> = ({
                       }}
                     >
                       <option value="">Choose...</option>
+                      {row.paid &&
+                        !(metadata?.prPaidOptions ?? []).some((o) => o.value === row.paid) && (
+                          <option value={row.paid}>{row.paid}</option>
+                        )}
                       {(metadata?.prPaidOptions ?? []).map((opt) => (
                         <option key={opt.value} value={opt.value}>
                           {opt.displayText}
