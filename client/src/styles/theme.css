@@ -5002,14 +5002,23 @@ textarea {
   position: relative;
 }
 
+.report-tabs-left {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+  height: 100%;
+  overflow: visible;
+}
+
 .report-tabs-scroll {
   display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   overflow-x: auto;
-  overflow-y: visible;
   scrollbar-width: none;
   height: 100%;
 }

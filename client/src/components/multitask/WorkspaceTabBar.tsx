@@ -140,45 +140,47 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
 
   return (
     <div className="workspace-tabbar" role="region" aria-label="Open report tabs and multitasking controls">
-      {/* LEFT: MULTI-REPORT TABS (DRAG ANY TAB TO WORKSPACE EDGE TO SPLIT!) */}
-      <div className="report-tabs-scroll">
-        {tabReports.map((rep) => {
-          const isActive = rep.id === activeReportId;
-          const isDragging = draggingReportId === rep.id;
-          return (
-            <div
-              key={rep.id}
-              className={`report-tab${isActive ? ' active' : ''}${isDragging ? ' dragging' : ''}`}
-              onClick={() => onSelectTab(rep.id)}
-              onPointerDown={(e) => handleTabPointerDown(e, rep.id)}
-              onAuxClick={(e) => {
-                if (e.button === 1 && tabReports.length > 1) {
-                  e.preventDefault();
-                  onCloseTab(rep.id);
-                }
-              }}
-              title="Click to switch · Drag down to left or right edge to open in Split View"
-            >
-              <FileText size={12.5} style={{ color: isActive ? 'var(--accent)' : 'var(--text-muted)', flexShrink: 0 }} />
-              <span className="report-tab-label">{rep.projectName || rep.title || 'Untitled Report'}</span>
-              {tabReports.length > 1 && (
-                <button
-                  type="button"
-                  className="report-tab-close"
-                  onClick={(e) => {
-                    e.stopPropagation();
+      {/* LEFT: MULTI-REPORT TABS (DRAG ANY TAB TO WORKSPACE EDGE TO SPLIT!) + "+" OUTSIDE OVERFLOW CONTAINER */}
+      <div className="report-tabs-left">
+        <div className="report-tabs-scroll">
+          {tabReports.map((rep) => {
+            const isActive = rep.id === activeReportId;
+            const isDragging = draggingReportId === rep.id;
+            return (
+              <div
+                key={rep.id}
+                className={`report-tab${isActive ? ' active' : ''}${isDragging ? ' dragging' : ''}`}
+                onClick={() => onSelectTab(rep.id)}
+                onPointerDown={(e) => handleTabPointerDown(e, rep.id)}
+                onAuxClick={(e) => {
+                  if (e.button === 1 && tabReports.length > 1) {
+                    e.preventDefault();
                     onCloseTab(rep.id);
-                  }}
-                  title="Close tab (report stays saved)"
-                >
-                  <X size={11.5} />
-                </button>
-              )}
-            </div>
-          );
-        })}
+                  }
+                }}
+                title="Click to switch · Drag down to left or right edge to open in Split View"
+              >
+                <FileText size={12.5} style={{ color: isActive ? 'var(--accent)' : 'var(--text-muted)', flexShrink: 0 }} />
+                <span className="report-tab-label">{rep.projectName || rep.title || 'Untitled Report'}</span>
+                {tabReports.length > 1 && (
+                  <button
+                    type="button"
+                    className="report-tab-close"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCloseTab(rep.id);
+                    }}
+                    title="Close tab (report stays saved)"
+                  >
+                    <X size={11.5} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
 
-        {/* "+" Open another saved report tab or create new */}
+        {/* "+" Open another saved report tab or create new (outside overflow-x:auto so popover never clips!) */}
         <div style={{ position: 'relative', flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
           <button
             type="button"
@@ -193,7 +195,7 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
           </button>
 
           {showAddMenu && (
-            <div className="member-menu-popover popover-left" style={{ minWidth: 260 }}>
+            <div className="member-menu-popover popover-left" style={{ minWidth: 268, zIndex: 96 }}>
               <div className="member-menu-header">
                 <div style={{ fontWeight: 600, fontSize: 12 }}>Open Report in Tab</div>
                 <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
