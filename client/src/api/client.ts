@@ -1,5 +1,10 @@
 import type { ReportData, TemplateMetadata } from '../../../shared/types';
-import { isBlobUploadEnabled, uploadBlobToCloud } from './cloud';
+import {
+  dataUrlToBlob,
+  isBlobUploadEnabled,
+  isCloudSyncEnabled,
+  uploadBlobToCloud,
+} from './cloud';
 
 export interface PreviewRenderResponse {
   engine: 'libreoffice' | 'client-docx-preview';
@@ -49,6 +54,9 @@ function isJsonResponse(res: Response): boolean {
 }
 
 export async function fetchTemplateMetadata(): Promise<TemplateMetadata> {
+  if (isCloudSyncEnabled()) {
+    backendAvailable = false;
+  }
   if (backendAvailable !== false) {
     try {
       const res = await fetch('/api/template/metadata');
@@ -365,40 +373,49 @@ export async function importDocxReportFile(
         : `Optimizing ${imported.report.photos.length} extracted photo(s)...`
     );
 
-    const processedPhotos = [];
-    for (let i = 0; i < imported.report.photos.length; i++) {
-      const ph = imported.report.photos[i];
-      const needsReencode =
-        cloudBlob ||
-        ph.mimeType === 'image/bmp' ||
-        ph.mimeType === 'image/gif' ||
-        ph.naturalWidth > MAX_IMAGE_DIM ||
-        ph.naturalHeight > MAX_IMAGE_DIM ||
-        ph.dataUrl.length > 750_000;
+    const processedPhotos = new Array(imported.report.photos.length);
+    const CONCURRENCY = 3;
+    let nextIdx = 0;
 
-      if (!needsReencode) {
-        processedPhotos.push(ph);
-        continue;
-      }
+    const worker = async () => {
+      while (nextIdx < imported.report.photos.length) {
+        const i = nextIdx++;
+        const ph = imported.report.photos[i];
+        const needsReencode =
+          cloudBlob ||
+          ph.mimeType === 'image/bmp' ||
+          ph.mimeType === 'image/gif' ||
+          ph.naturalWidth > MAX_IMAGE_DIM ||
+          ph.naturalHeight > MAX_IMAGE_DIM ||
+          ph.dataUrl.length > 750_000;
 
-      try {
-        const res = await fetch(ph.dataUrl);
-        const blob = await res.blob();
-        const preserveAlpha = ph.mimeType === 'image/png';
-        const optimized = await decodeAndCompressInBrowser(blob, ph.fileName, preserveAlpha);
-        processedPhotos.push({
-          ...ph,
-          dataUrl: optimized.dataUrl,
-          mimeType: optimized.mimeType,
-          naturalWidth: optimized.naturalWidth,
-          naturalHeight: optimized.naturalHeight,
-          fileName: optimized.fileName,
-        });
-      } catch {
-        // Keep original extracted dataUrl if browser canvas re-encode fails
-        processedPhotos.push(ph);
+        if (!needsReencode) {
+          processedPhotos[i] = ph;
+          continue;
+        }
+
+        try {
+          const blob = dataUrlToBlob(ph.dataUrl);
+          const preserveAlpha = ph.mimeType === 'image/png';
+          const optimized = await decodeAndCompressInBrowser(blob, ph.fileName, preserveAlpha);
+          processedPhotos[i] = {
+            ...ph,
+            dataUrl: optimized.dataUrl,
+            mimeType: optimized.mimeType,
+            naturalWidth: optimized.naturalWidth,
+            naturalHeight: optimized.naturalHeight,
+            fileName: optimized.fileName,
+          };
+        } catch {
+          // Keep original extracted dataUrl if browser canvas re-encode fails
+          processedPhotos[i] = ph;
+        }
       }
-    }
+    };
+
+    await Promise.all(
+      Array.from({ length: Math.min(CONCURRENCY, imported.report.photos.length) }, () => worker())
+    );
     imported.report.photos = processedPhotos;
   }
 

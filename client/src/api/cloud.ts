@@ -258,6 +258,32 @@ export async function uploadBlobToCloud(blob: Blob, fileName: string): Promise<s
 }
 
 /**
+ * Pure-JS base64 data URL -> Blob decoder (avoids fetch(data:...) so strict CSP connect-src stays intact).
+ */
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) {
+    throw new Error('Invalid data URL.');
+  }
+  const header = dataUrl.slice(0, commaIdx);
+  const body = dataUrl.slice(commaIdx + 1);
+  const mimeMatch = header.match(/^data:([^;,]+)/i);
+  const mime = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
+  const isBase64 = /;base64$/i.test(header);
+
+  if (!isBase64) {
+    return new Blob([decodeURIComponent(body)], { type: mime });
+  }
+
+  const binary = atob(body);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
+
+/**
  * Converts a base64 data URL into a Blob and uploads it to Vercel Blob when cloud Blob is active.
  */
 export async function persistDataUrlToBlobIfCloud(
@@ -267,8 +293,7 @@ export async function persistDataUrlToBlobIfCloud(
   if (!isBlobUploadEnabled() || !dataUrl.startsWith('data:image/')) {
     return dataUrl;
   }
-  const res = await fetch(dataUrl);
-  const blob = await res.blob();
+  const blob = dataUrlToBlob(dataUrl);
   return uploadBlobToCloud(blob, fileName);
 }
 
