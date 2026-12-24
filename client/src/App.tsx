@@ -132,6 +132,11 @@ const ImportDocxModal = lazy(() =>
     default: m.ImportDocxModal,
   }))
 );
+const AiAssistantDrawer = lazy(() =>
+  import('./components/ai/AiAssistantDrawer').then((m) => ({
+    default: m.AiAssistantDrawer,
+  }))
+);
 
 interface NavSubItem {
   id: string;
@@ -266,6 +271,7 @@ export const App: React.FC = () => {
   const [showWelcomeModal, setShowWelcomeModal] = useState(false);
   const [showHelpModal, setShowHelpModal] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+  const [showAiDrawer, setShowAiDrawer] = useState(false);
   const [tourStep, setTourStep] = useState<number | null>(null);
   const [auditModalState, setAuditModalState] = useState<{ open: boolean; fromExport: boolean }>({
     open: false,
@@ -718,6 +724,11 @@ export const App: React.FC = () => {
           setShowImportDocxModal(false);
           return;
         }
+        if (showAiDrawer) {
+          e.preventDefault();
+          setShowAiDrawer(false);
+          return;
+        }
         if (showHelpModal) {
           e.preventDefault();
           setShowHelpModal(false);
@@ -847,6 +858,11 @@ export const App: React.FC = () => {
           if (targetSec) {
             selectSection(targetSec.id);
           }
+          return;
+        }
+        if (e.code === 'KeyI') {
+          e.preventDefault();
+          setShowAiDrawer((o) => !o);
           return;
         }
         if (e.code === 'KeyD') {
@@ -1029,6 +1045,7 @@ export const App: React.FC = () => {
     selectSection,
     session?.authenticated,
     showAccurateModal,
+    showAiDrawer,
     showDirectoryModal,
     showHelpModal,
     showImportDocxModal,
@@ -1189,18 +1206,27 @@ export const App: React.FC = () => {
   );
 
   // Multi-report CRUD & JSON import/export
-  const handleCreateReport = async () => {
-    let rep = createEmptyReport(newReportId(), `Project Report ${reports.length + 1}`);
+  const handleCreateReport = async (initial?: Partial<ReportData>): Promise<ReportData | null> => {
+    const base = createEmptyReport(
+      newReportId(),
+      initial?.title || initial?.projectName || `Project Report ${reports.length + 1}`
+    );
+    let rep: ReportData = {
+      ...base,
+      ...initial,
+      id: base.id,
+      version: undefined,
+    };
     if (isCloudMode) {
       try {
         rep = await cloudSaveReport(rep, { force: true });
       } catch (err) {
         if ((err as Error).message === 'SESSION_EXPIRED') {
           handleSessionExpired();
-          return;
+          return null;
         }
         notify(`Could not create cloud report: ${(err as Error).message}`);
-        return;
+        return null;
       }
     }
     await saveReport(rep);
@@ -1211,7 +1237,19 @@ export const App: React.FC = () => {
     setDesignPast([]);
     setDesignFuture([]);
     setShowReportsModal(false);
-    notify('Created new report.');
+    selectSection('sec01');
+    notify(`Created "${rep.projectName || rep.title}".`);
+    return rep;
+  };
+
+  const handleSwitchReport = async (r: ReportData) => {
+    setActiveReport(r);
+    await setMeta('activeReportId', r.id);
+    setSyncConflict(null);
+    setDesignPast([]);
+    setDesignFuture([]);
+    setShowReportsModal(false);
+    notify(`Switched to "${r.projectName || r.title || 'Untitled Report'}".`);
   };
 
   const handleDuplicateReport = async (src: ReportData) => {
@@ -1710,6 +1748,18 @@ export const App: React.FC = () => {
                   <span>Export JSON Backup</span>
                   <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>⌘⇧E</kbd>
                 </button>
+                <button
+                  type="button"
+                  className="member-menu-item"
+                  onClick={() => {
+                    setShowToolsMenu(false);
+                    setShowAiDrawer((o) => !o);
+                  }}
+                >
+                  <Sparkles size={13.5} style={{ color: 'var(--accent)' }} />
+                  <span>Rotaract AI Copilot</span>
+                  <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>Alt+I</kbd>
+                </button>
                 <div className="menu-divider" />
                 <button
                   type="button"
@@ -1800,6 +1850,16 @@ export const App: React.FC = () => {
               )}
             </div>
           )}
+
+          <button
+            type="button"
+            className={`btn btn-sm btn-ai-copilot${showAiDrawer ? ' active' : ''}`}
+            onClick={() => setShowAiDrawer((o) => !o)}
+            title="Open Rotaract AI Copilot — interview, write, map SDGs & run actions (Alt + I)"
+          >
+            <Sparkles size={14} />
+            <span>AI</span>
+          </button>
 
           <button
             type="button"
@@ -2385,6 +2445,59 @@ export const App: React.FC = () => {
             newReportId={newReportId}
             onConfirmImport={handleConfirmImportedDocx}
             onClose={() => setShowImportDocxModal(false)}
+          />
+        </Suspense>
+      )}
+
+      {showAiDrawer && (
+        <Suspense fallback={null}>
+          <AiAssistantDrawer
+            open={showAiDrawer}
+            onClose={() => setShowAiDrawer(false)}
+            activeReport={activeReport}
+            reports={reports}
+            metadata={metadata}
+            directory={directory}
+            activeSection={activeSection}
+            appMode={appMode}
+            focusMode={focusMode}
+            memberName={session.memberName}
+            actionContext={{
+              activeReport,
+              reports,
+              metadata,
+              updateActiveReport,
+              handleUpdateDesign,
+              handleResetDesign,
+              selectSection,
+              setAppMode,
+              setFocusMode,
+              setTheme: setPreference,
+              switchToReport: handleSwitchReport,
+              createNewReport: handleCreateReport,
+              duplicateCurrentReport: () => handleDuplicateReport(activeReport),
+              exportDocx: (skipAudit) => {
+                if (skipAudit) void performDocxExport();
+                else handleExportClick();
+              },
+              exportPdf: handlePrintPdf,
+              exportJson: handleExportJson,
+              runAutoFix: handleAutoFix,
+              openModal: (modal) => {
+                if (modal === 'reports') setShowReportsModal(true);
+                else if (modal === 'import_docx') setShowImportDocxModal(true);
+                else if (modal === 'directory') setShowDirectoryModal(true);
+                else if (modal === 'audit') setAuditModalState({ open: true, fromExport: false });
+                else if (modal === 'shortcuts') setShowShortcutsModal(true);
+                else if (modal === 'guide') setShowHelpModal(true);
+                else if (modal === 'load_sample') void handleLoadSampleReport(false);
+              },
+            }}
+            onRestoreUndoSnapshot={(snap) => {
+              updateActiveReport(() => snap);
+              notify('Reverted AI changes.');
+            }}
+            onSessionExpired={handleSessionExpired}
           />
         </Suspense>
       )}

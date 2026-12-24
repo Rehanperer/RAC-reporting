@@ -477,3 +477,48 @@ export async function importDocxReportFile(
 
   return imported;
 }
+
+export interface AiChatApiResponse {
+  reply: string;
+  toolCalls: import('../../../shared/aiTypes').AiActionCall[];
+  model: string;
+  rawAssistantMessage?: {
+    role: 'assistant';
+    content: string;
+    tool_calls?: Array<{
+      id: string;
+      type: 'function';
+      function: { name: string; arguments: string };
+    }>;
+  };
+}
+
+export async function sendAiChatMessage(payload: {
+  messages: import('../../../shared/aiTypes').AiChatHistoryMessage[];
+  snapshot: import('../../../shared/aiTypes').AiWorkspaceSnapshot;
+  writingStyle: import('../../../shared/aiTypes').WritingStyleId;
+  allowTools?: boolean;
+}): Promise<AiChatApiResponse> {
+  const res = await fetch('/api/ai/chat', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'RAC-Studio',
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (res.status === 401) {
+    throw new Error('SESSION_EXPIRED');
+  }
+
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  const data = ct.includes('application/json') ? await res.json() : {};
+
+  if (!res.ok) {
+    throw new Error((data as { error?: string }).error || `AI request failed (${res.status})`);
+  }
+
+  return data as AiChatApiResponse;
+}

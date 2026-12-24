@@ -10,5 +10,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["./**/*.ts", "../shared/types.ts"]
+  "include": ["./**/*.ts", "../shared/types.ts", "../shared/aiTypes.ts", "../shared/audit.ts", "../shared/richText.ts"]
 }

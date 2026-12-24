@@ -36,6 +36,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: 'Views & Tools',
     items: [
+      { keys: 'Alt + I', label: 'Toggle Rotaract AI Copilot' },
       { keys: 'Alt + D', label: 'Toggle Data Entry / Design Mode' },
       { keys: '⌘/Ctrl + \\', label: 'Toggle Focus / Zen Mode' },
       { keys: 'Alt + A', label: 'Open Smart Pre-Submission Audit' },
