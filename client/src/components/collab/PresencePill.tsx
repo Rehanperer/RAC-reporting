@@ -25,7 +25,8 @@ function sectionLabel(sec: string): string {
 
 export const TopbarPresenceAvatars: React.FC<{
   collaborators: CollaboratorPresence[];
-}> = ({ collaborators }) => {
+  align?: 'left' | 'right';
+}> = ({ collaborators, align = 'right' }) => {
   const [open, setOpen] = useState(false);
   const others = collaborators.filter((c) => !c.isSelf);
 
@@ -66,7 +67,10 @@ export const TopbarPresenceAvatars: React.FC<{
       </button>
 
       {open && (
-        <div className="member-menu-popover popover-left presence-popover">
+        <div
+          className={`member-menu-popover presence-popover${align === 'left' ? ' popover-left' : ''}`}
+          style={{ zIndex: 96 }}
+        >
           <div className="member-menu-header">
             <div style={{ fontWeight: 600, fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
               <Users size={13} style={{ color: 'var(--success)' }} />

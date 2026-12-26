@@ -18,8 +18,9 @@ import {
   History,
   Lock,
 } from 'lucide-react';
-import type { ReportData } from '../../../../shared/types';
+import type { CollaboratorPresence, ReportData } from '../../../../shared/types';
 import { isFullReportLocked } from '../../../../shared/collab';
+import { TopbarPresenceAvatars } from '../collab/PresencePill';
 import {
   WORKSPACE_PRESETS,
   detectSnapZone,
@@ -33,6 +34,7 @@ interface WorkspaceTabBarProps {
   reports: ReportData[];
   openTabIds: string[];
   activeReportId: string;
+  collaborators?: CollaboratorPresence[];
   hasSplitActive: boolean;
   hasScratchpadOpen: boolean;
   floatingWindows: FloatingWindowState[];
@@ -57,6 +59,7 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
   reports,
   openTabIds,
   activeReportId,
+  collaborators = [],
   hasSplitActive,
   hasScratchpadOpen,
   floatingWindows,
@@ -265,8 +268,10 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
         </div>
       </div>
 
-      {/* RIGHT: MULTITASKING QUICK CONTROLS */}
+      {/* RIGHT: LIVE PRESENCE + MULTITASKING QUICK CONTROLS */}
       <div className="multitask-controls" data-tour="multitask-controls">
+        <TopbarPresenceAvatars collaborators={collaborators} align="right" />
+
         <button
           type="button"
           data-tour="btn-cmd-palette"

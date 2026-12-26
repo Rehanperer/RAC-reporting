@@ -128,10 +128,7 @@ import {
   sendPresenceHeartbeat,
   sendPresenceLeave,
 } from './api/collab';
-import {
-  SectionPresenceBanner,
-  TopbarPresenceAvatars,
-} from './components/collab/PresencePill';
+import { SectionPresenceBanner } from './components/collab/PresencePill';
 import { LockControlsBar } from './components/collab/LockControlsBar';
 import { ClubLoginScreen } from './components/auth/ClubLoginScreen';
 import {
@@ -2625,9 +2622,6 @@ export const App: React.FC = () => {
               />
             </span>
           </button>
-
-          {/* Live Collaborators Presence Pill (only renders when teammates are on this report!) */}
-          <TopbarPresenceAvatars collaborators={collaborators} />
         </div>
 
         <div className="topbar-center">
@@ -2940,6 +2934,7 @@ export const App: React.FC = () => {
           reports={reports}
           openTabIds={mt.state.openTabIds}
           activeReportId={activeReport.id}
+          collaborators={collaborators}
           hasSplitActive={hasSplitActive}
           hasScratchpadOpen={hasScratchpadOpen}
           floatingWindows={mt.state.floatingWindows}
