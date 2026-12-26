@@ -95,10 +95,22 @@ export function ensureSchema(): Promise<void> {
           session_hash TEXT NOT NULL,
           member_name TEXT NOT NULL,
           active_section TEXT NOT NULL DEFAULT 'cover',
+          cursor_x DOUBLE PRECISION,
+          cursor_y DOUBLE PRECISION,
+          cursor_scope TEXT,
+          cursor_click_ts BIGINT,
+          cursor_moved_at TIMESTAMPTZ,
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           PRIMARY KEY (report_id, session_hash)
         )
       `;
+
+      // Idempotent live-cursor column upgrades for existing Neon databases
+      await sql`ALTER TABLE report_presence ADD COLUMN IF NOT EXISTS cursor_x DOUBLE PRECISION`;
+      await sql`ALTER TABLE report_presence ADD COLUMN IF NOT EXISTS cursor_y DOUBLE PRECISION`;
+      await sql`ALTER TABLE report_presence ADD COLUMN IF NOT EXISTS cursor_scope TEXT`;
+      await sql`ALTER TABLE report_presence ADD COLUMN IF NOT EXISTS cursor_click_ts BIGINT`;
+      await sql`ALTER TABLE report_presence ADD COLUMN IF NOT EXISTS cursor_moved_at TIMESTAMPTZ`;
 
       await sql`
         CREATE INDEX IF NOT EXISTS idx_report_presence_updated

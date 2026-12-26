@@ -1,6 +1,7 @@
 import type {
   ActivityLogEntry,
   CollaboratorPresence,
+  LocalCursorPayload,
   ReportData,
   ReportSnapshotMeta,
   ReportSnapshotTrigger,
@@ -175,6 +176,7 @@ export async function POST(request: Request): Promise<Response> {
       reportId?: string;
       reportTitle?: string;
       activeSection?: string;
+      cursor?: LocalCursorPayload | null;
       snapshotId?: string;
       label?: string;
       triggerType?: ReportSnapshotTrigger;
@@ -197,6 +199,27 @@ export async function POST(request: Request): Promise<Response> {
       }
       const activeSection = cleanShortText(body.activeSection || 'cover', 32);
 
+      // Parse & safely clamp optional normalized live cursor (0..1 within content canvas)
+      const rawCursor = body.cursor;
+      const hasValidCursor =
+        rawCursor !== null &&
+        rawCursor !== undefined &&
+        typeof rawCursor.x === 'number' &&
+        typeof rawCursor.y === 'number' &&
+        Number.isFinite(rawCursor.x) &&
+        Number.isFinite(rawCursor.y) &&
+        (rawCursor.scope === 'editor' || rawCursor.scope === 'design');
+
+      const cursorX = hasValidCursor ? Math.max(0, Math.min(1, Math.round(rawCursor.x * 10000) / 10000)) : null;
+      const cursorY = hasValidCursor ? Math.max(0, Math.min(1, Math.round(rawCursor.y * 10000) / 10000)) : null;
+      const cursorScope = hasValidCursor ? rawCursor.scope : null;
+      const cursorClickTs =
+        hasValidCursor && typeof rawCursor.clickTs === 'number' && Number.isFinite(rawCursor.clickTs)
+          ? Math.floor(rawCursor.clickTs)
+          : null;
+      const cursorMoved = hasValidCursor && Boolean(rawCursor.moved);
+      const cursorCleared = rawCursor === null;
+
       // Remove this session from any OTHER report so a member never shows on two reports simultaneously
       await sql`
         DELETE FROM report_presence
@@ -204,17 +227,68 @@ export async function POST(request: Request): Promise<Response> {
       `;
 
       await sql`
-        INSERT INTO report_presence (report_id, session_hash, member_name, active_section, updated_at)
-        VALUES (${reportId}, ${session.tokenHash}, ${session.memberName}, ${activeSection}, NOW())
+        INSERT INTO report_presence (
+          report_id,
+          session_hash,
+          member_name,
+          active_section,
+          cursor_x,
+          cursor_y,
+          cursor_scope,
+          cursor_click_ts,
+          cursor_moved_at,
+          updated_at
+        )
+        VALUES (
+          ${reportId},
+          ${session.tokenHash},
+          ${session.memberName},
+          ${activeSection},
+          ${cursorX},
+          ${cursorY},
+          ${cursorScope},
+          ${cursorClickTs},
+          ${hasValidCursor ? new Date().toISOString() : null},
+          NOW()
+        )
         ON CONFLICT (report_id, session_hash)
         DO UPDATE SET
           member_name = EXCLUDED.member_name,
           active_section = EXCLUDED.active_section,
+          cursor_x = CASE
+            WHEN ${cursorCleared} THEN NULL
+            WHEN ${hasValidCursor} THEN EXCLUDED.cursor_x
+            WHEN report_presence.active_section <> EXCLUDED.active_section THEN NULL
+            ELSE report_presence.cursor_x
+          END,
+          cursor_y = CASE
+            WHEN ${cursorCleared} THEN NULL
+            WHEN ${hasValidCursor} THEN EXCLUDED.cursor_y
+            WHEN report_presence.active_section <> EXCLUDED.active_section THEN NULL
+            ELSE report_presence.cursor_y
+          END,
+          cursor_scope = CASE
+            WHEN ${cursorCleared} THEN NULL
+            WHEN ${hasValidCursor} THEN EXCLUDED.cursor_scope
+            WHEN report_presence.active_section <> EXCLUDED.active_section THEN NULL
+            ELSE report_presence.cursor_scope
+          END,
+          cursor_click_ts = CASE
+            WHEN ${cursorCleared} THEN NULL
+            WHEN ${cursorClickTs !== null} THEN EXCLUDED.cursor_click_ts
+            ELSE report_presence.cursor_click_ts
+          END,
+          cursor_moved_at = CASE
+            WHEN ${cursorCleared} THEN NULL
+            WHEN ${cursorMoved} THEN NOW()
+            WHEN ${hasValidCursor} AND report_presence.cursor_moved_at IS NULL THEN NOW()
+            ELSE report_presence.cursor_moved_at
+          END,
           updated_at = NOW()
       `;
 
       // Opportunistic lazy pruning of stale presence (> 3 min)
-      if (Math.random() < 0.25) {
+      if (Math.random() < 0.08) {
         await sql`
           DELETE FROM report_presence
           WHERE updated_at < NOW() - INTERVAL '3 minutes'
@@ -223,7 +297,16 @@ export async function POST(request: Request): Promise<Response> {
 
       const [presenceRows, reportRows] = await Promise.all([
         sql`
-          SELECT session_hash, member_name, active_section, updated_at
+          SELECT
+            session_hash,
+            member_name,
+            active_section,
+            cursor_x,
+            cursor_y,
+            cursor_scope,
+            cursor_click_ts,
+            cursor_moved_at,
+            updated_at
           FROM report_presence
           WHERE report_id = ${reportId}
             AND updated_at > NOW() - INTERVAL '45 seconds'
@@ -240,12 +323,25 @@ export async function POST(request: Request): Promise<Response> {
       const collaborators: CollaboratorPresence[] = presenceRows.map((r) => {
         const rec = r as Record<string, unknown>;
         const hash = String(rec.session_hash);
+        const cx = rec.cursor_x !== null && rec.cursor_x !== undefined ? Number(rec.cursor_x) : null;
+        const cy = rec.cursor_y !== null && rec.cursor_y !== undefined ? Number(rec.cursor_y) : null;
+        const cScope =
+          rec.cursor_scope === 'editor' || rec.cursor_scope === 'design' ? rec.cursor_scope : null;
+        const cClick =
+          rec.cursor_click_ts !== null && rec.cursor_click_ts !== undefined
+            ? Number(rec.cursor_click_ts)
+            : null;
         return {
           sessionId: hash.slice(0, 12),
           memberName: String(rec.member_name),
           activeSection: String(rec.active_section),
           updatedAt: new Date(String(rec.updated_at)).toISOString(),
           isSelf: hash === session.tokenHash,
+          cursorX: cx !== null && Number.isFinite(cx) ? cx : null,
+          cursorY: cy !== null && Number.isFinite(cy) ? cy : null,
+          cursorScope: cScope,
+          cursorClickTs: cClick !== null && Number.isFinite(cClick) ? cClick : null,
+          cursorMovedAt: rec.cursor_moved_at ? new Date(String(rec.cursor_moved_at)).toISOString() : null,
         };
       });
 

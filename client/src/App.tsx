@@ -54,6 +54,7 @@ import {
   type CollaboratorPresence,
   type DesignConfig,
   type DesignPageKey,
+  type LocalCursorPayload,
   type LockableSectionKey,
   type ReportData,
   type ReportSnapshotRecord,
@@ -129,6 +130,7 @@ import {
   sendPresenceLeave,
 } from './api/collab';
 import { SectionPresenceBanner } from './components/collab/PresencePill';
+import { LiveCursorsOverlay } from './components/collab/LiveCursorsOverlay';
 import { LockControlsBar } from './components/collab/LockControlsBar';
 import { ClubLoginScreen } from './components/auth/ClubLoginScreen';
 import {
@@ -366,12 +368,23 @@ export const App: React.FC = () => {
     tab: 'history' | 'activity';
   }>({ open: false, tab: 'history' });
   const [collaborators, setCollaborators] = useState<CollaboratorPresence[]>([]);
+  const [showLiveCursors, setShowLiveCursors] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('rac_live_cursors_v1') !== '0';
+    } catch {
+      return true;
+    }
+  });
   const [remoteUpdate, setRemoteUpdate] = useState<{
     version: number;
     updatedBy: string | null;
   } | null>(null);
   const [tourStep, setTourStep] = useState<number | null>(null);
   const lockWarnThrottleRef = useRef<number>(0);
+  const localCursorRef = useRef<LocalCursorPayload | null | undefined>(undefined);
+  const hasTeammatesRef = useRef<boolean>(false);
+  const immediatePulseRef = useRef<(() => void) | null>(null);
+  const lastImmediateTsRef = useRef<number>(0);
   const [auditModalState, setAuditModalState] = useState<{ open: boolean; fromExport: boolean }>({
     open: false,
     fromExport: false,
@@ -709,33 +722,106 @@ export const App: React.FC = () => {
     [notifyLockedAttempt, persistReport, updateActiveReport]
   );
 
-  // Live Teammate Presence Heartbeat & Proactive Remote-Update Detection (Cloud Mode)
+  // Live Teammate Presence, Canva-Style Live Cursors & Proactive Remote-Update Detection (Cloud Mode)
   const presenceSection = appMode === 'design' ? 'design' : activeSection;
   const activeReportIdForPresence = activeReport?.id ?? null;
+
+  const handleToggleLiveCursors = useCallback(() => {
+    setShowLiveCursors((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('rac_live_cursors_v1', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      notify(next ? 'Live teammate cursors enabled.' : 'Live teammate cursors hidden.');
+      return next;
+    });
+  }, [notify]);
+
+  const handleLocalCursorEvent = useCallback(
+    (cursor: LocalCursorPayload | null, immediate = false) => {
+      localCursorRef.current = cursor;
+      if (immediate && hasTeammatesRef.current) {
+        const now = Date.now();
+        if (now - lastImmediateTsRef.current >= 450) {
+          lastImmediateTsRef.current = now;
+          immediatePulseRef.current?.();
+        }
+      }
+    },
+    []
+  );
+
+  // Clear local cursor coordinate when switching section/mode so stale pointer never ghosts into another section
+  useEffect(() => {
+    localCursorRef.current = null;
+  }, [presenceSection, activeReportIdForPresence]);
 
   useEffect(() => {
     if (!isCloudMode || !activeReportIdForPresence) {
       setCollaborators([]);
       setRemoteUpdate(null);
+      hasTeammatesRef.current = false;
+      immediatePulseRef.current = null;
       return;
     }
 
     let cancelled = false;
+    let timerId: number | null = null;
+    let inFlight = false;
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      if (timerId !== null) window.clearTimeout(timerId);
+      // Adaptive cadence: silky ~1.15s multiplayer cursor sync when teammates are present, ultra-light 10s when solo
+      const delayMs = hasTeammatesRef.current ? 1150 : 10000;
+      timerId = window.setTimeout(() => void ping(), delayMs);
+    };
+
     const ping = async () => {
-      if (document.hidden || cancelled) return;
-      const res = await sendPresenceHeartbeat(activeReportIdForPresence, presenceSection);
-      if (cancelled || !res) return;
-      setCollaborators((res.collaborators || []).filter((c) => !c.isSelf));
-      const curVer = activeReportRef.current?.version ?? 0;
-      if (res.latestVersion && curVer > 0 && res.latestVersion > curVer) {
-        setRemoteUpdate({ version: res.latestVersion, updatedBy: res.latestUpdatedBy });
-      } else {
-        setRemoteUpdate(null);
+      if (cancelled || document.hidden || inFlight) {
+        if (!cancelled && !inFlight) scheduleNext();
+        return;
+      }
+      inFlight = true;
+      const pendingCursor = localCursorRef.current;
+      // After consuming a move/click payload, mark moved=false so server idle-timer tracks real pauses
+      if (pendingCursor && typeof pendingCursor === 'object') {
+        localCursorRef.current = {
+          x: pendingCursor.x,
+          y: pendingCursor.y,
+          scope: pendingCursor.scope,
+          moved: false,
+        };
+      }
+      try {
+        const res = await sendPresenceHeartbeat(
+          activeReportIdForPresence,
+          presenceSection,
+          pendingCursor
+        );
+        if (cancelled || !res) return;
+        const others = (res.collaborators || []).filter((c) => !c.isSelf);
+        hasTeammatesRef.current = others.length > 0;
+        setCollaborators(others);
+        const curVer = activeReportRef.current?.version ?? 0;
+        if (res.latestVersion && curVer > 0 && res.latestVersion > curVer) {
+          setRemoteUpdate({ version: res.latestVersion, updatedBy: res.latestUpdatedBy });
+        } else {
+          setRemoteUpdate(null);
+        }
+      } finally {
+        inFlight = false;
+        scheduleNext();
       }
     };
 
+    immediatePulseRef.current = () => {
+      if (!inFlight) void ping();
+    };
+
     void ping();
-    const timer = window.setInterval(() => void ping(), 15000);
     const onVisibility = () => {
       if (!document.hidden) void ping();
     };
@@ -747,7 +833,8 @@ export const App: React.FC = () => {
 
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      immediatePulseRef.current = null;
+      if (timerId !== null) window.clearTimeout(timerId);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', onUnload);
       window.removeEventListener('beforeunload', onUnload);
@@ -2935,6 +3022,8 @@ export const App: React.FC = () => {
           openTabIds={mt.state.openTabIds}
           activeReportId={activeReport.id}
           collaborators={collaborators}
+          showCursors={showLiveCursors}
+          onToggleCursors={handleToggleLiveCursors}
           hasSplitActive={hasSplitActive}
           hasScratchpadOpen={hasScratchpadOpen}
           floatingWindows={mt.state.floatingWindows}
@@ -3230,6 +3319,9 @@ export const App: React.FC = () => {
                 autoFit={designAutoFit}
                 snapEnabled={designSnap}
                 designLocked={Boolean(getActiveSectionLock(activeReport, 'design'))}
+                collaborators={collaborators}
+                showCursors={showLiveCursors}
+                onLocalCursorEvent={handleLocalCursorEvent}
                 onSelect={setDesignSelection}
                 onActivePageChange={setDesignActivePage}
                 onUpdateReport={updateActiveReport}
@@ -3338,7 +3430,45 @@ export const App: React.FC = () => {
                 refreshing={refreshingCloud}
               />
               <div ref={editorScrollRef} className={`editor-scroll ${isZenActive ? 'focus-mode-scroll' : ''}`}>
-                <div key={activeSection} className={`${isZenActive ? 'focus-mode-editor ' : ''}section-enter`}>
+                <div
+                  key={activeSection}
+                  className={`${isZenActive ? 'focus-mode-editor ' : ''}editor-content-surface section-enter`}
+                  onPointerMove={(e) => {
+                    if (!isCloudMode) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    if (rect.width < 10 || rect.height < 10) return;
+                    handleLocalCursorEvent({
+                      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+                      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+                      scope: 'editor',
+                      moved: true,
+                    });
+                  }}
+                  onPointerDown={(e) => {
+                    if (!isCloudMode) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    if (rect.width < 10 || rect.height < 10) return;
+                    handleLocalCursorEvent(
+                      {
+                        x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+                        y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+                        scope: 'editor',
+                        clickTs: Date.now(),
+                        moved: true,
+                      },
+                      true
+                    );
+                  }}
+                  onPointerLeave={() => {
+                    if (isCloudMode) handleLocalCursorEvent(null);
+                  }}
+                >
+                  <LiveCursorsOverlay
+                    collaborators={collaborators}
+                    scope="editor"
+                    activeSection={activeSection}
+                    enabled={showLiveCursors}
+                  />
                   {activeSection === 'sec08' ? (
                     <Suspense fallback={<WorkspaceLoader label="Loading photo studio..." compact />}>
                       <PhotoSection

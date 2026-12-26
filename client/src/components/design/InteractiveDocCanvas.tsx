@@ -3,16 +3,19 @@ import { Copy, Trash2, Plus, X, Layers, Scissors } from 'lucide-react';
 import {
   DEFAULT_SECTION_PAGE_BREAKS,
   computeReportTotals,
+  type CollaboratorPresence,
   type DesignAddedImage,
   type DesignAddedTextBox,
   type DesignConfig,
   type DesignPageKey,
+  type LocalCursorPayload,
   type PageBreakKey,
   type ReportData,
   type TemplateMetadata,
 } from '../../../../shared/types';
 import type { SectionId } from '../form/FormSections';
 import type { DesignSelection } from './selectionTypes';
+import { LiveCursorsOverlay } from '../collab/LiveCursorsOverlay';
 import {
   canonicalizeRichValue,
   hasRichContent,
@@ -29,6 +32,9 @@ interface InteractiveDocCanvasProps {
   autoFit?: boolean;
   snapEnabled: boolean;
   designLocked?: boolean;
+  collaborators?: CollaboratorPresence[];
+  showCursors?: boolean;
+  onLocalCursorEvent?: (cursor: LocalCursorPayload | null, immediate?: boolean) => void;
   onSelect: (sel: DesignSelection) => void;
   onActivePageChange: (page: Exclude<DesignPageKey, 'header'>) => void;
   onUpdateReport: (updater: (prev: ReportData) => ReportData) => void;
@@ -131,6 +137,9 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
   autoFit,
   snapEnabled,
   designLocked = false,
+  collaborators = [],
+  showCursors = true,
+  onLocalCursorEvent,
   onSelect,
   onActivePageChange,
   onUpdateReport,
@@ -1437,7 +1446,43 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
         ))}
       </div>
 
-      <div style={{ zoom }}>
+      <div
+        style={{ zoom, position: 'relative' }}
+        onPointerMove={(e) => {
+          if (!onLocalCursorEvent) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          if (rect.width < 10 || rect.height < 10) return;
+          onLocalCursorEvent({
+            x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+            y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+            scope: 'design',
+            moved: true,
+          });
+        }}
+        onPointerDown={(e) => {
+          if (!onLocalCursorEvent) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          if (rect.width < 10 || rect.height < 10) return;
+          onLocalCursorEvent(
+            {
+              x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+              y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+              scope: 'design',
+              clickTs: Date.now(),
+              moved: true,
+            },
+            true
+          );
+        }}
+        onPointerLeave={() => onLocalCursorEvent?.(null)}
+      >
+        <LiveCursorsOverlay
+          collaborators={collaborators}
+          scope="design"
+          activeSection="design"
+          enabled={showCursors}
+          counterScale={1 / Math.max(0.55, zoom)}
+        />
         {/* ==================== PAGE 1: COVER ==================== */}
         <div
           className="doc-page"

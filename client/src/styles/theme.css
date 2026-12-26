@@ -6107,6 +6107,7 @@ textarea {
   .workspace-min-dock,
   .snap-zone-overlay,
   .presence-banners-wrap,
+  .live-cursors-layer,
   .lock-controls-row,
   .lock-banner {
     display: none !important;
@@ -6430,6 +6431,84 @@ textarea {
   background: var(--accent-soft);
   border-color: rgba(43, 131, 246, 0.45);
   color: var(--text-primary);
+}
+
+/* Canva-Style Live Multiplayer Cursors */
+.editor-content-surface {
+  position: relative;
+}
+
+.live-cursors-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 65;
+  overflow: visible;
+}
+
+.live-cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  user-select: none;
+  transform-origin: 2px 2px;
+  transition:
+    left 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+    top 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.3s ease;
+  will-change: left, top, opacity;
+}
+
+.live-cursor.idle {
+  opacity: 0.42;
+}
+
+.live-cursor-svg {
+  display: block;
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.38));
+}
+
+.live-cursor-tag {
+  position: absolute;
+  left: 15px;
+  top: 15px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+}
+
+.live-cursor-ripple {
+  position: absolute;
+  left: -9px;
+  top: -9px;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 2.5px solid currentColor;
+  pointer-events: none;
+  animation: liveCursorRipple 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes liveCursorRipple {
+  0% {
+    transform: scale(0.35);
+    opacity: 0.92;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
 }
 
 /* Global Command Palette (Spotlight / Raycast ⌘K) */

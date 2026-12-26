@@ -35,6 +35,8 @@ interface WorkspaceTabBarProps {
   openTabIds: string[];
   activeReportId: string;
   collaborators?: CollaboratorPresence[];
+  showCursors?: boolean;
+  onToggleCursors?: () => void;
   hasSplitActive: boolean;
   hasScratchpadOpen: boolean;
   floatingWindows: FloatingWindowState[];
@@ -60,6 +62,8 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
   openTabIds,
   activeReportId,
   collaborators = [],
+  showCursors = true,
+  onToggleCursors,
   hasSplitActive,
   hasScratchpadOpen,
   floatingWindows,
@@ -270,7 +274,12 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
 
       {/* RIGHT: LIVE PRESENCE + MULTITASKING QUICK CONTROLS */}
       <div className="multitask-controls" data-tour="multitask-controls">
-        <TopbarPresenceAvatars collaborators={collaborators} align="right" />
+        <TopbarPresenceAvatars
+          collaborators={collaborators}
+          align="right"
+          showCursors={showCursors}
+          onToggleCursors={onToggleCursors}
+        />
 
         <button
           type="button"

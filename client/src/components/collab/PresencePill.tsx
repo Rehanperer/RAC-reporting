@@ -1,17 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshCw, Users, AlertTriangle } from 'lucide-react';
+import { RefreshCw, Users, AlertTriangle, MousePointer2 } from 'lucide-react';
 import type { CollaboratorPresence, LockableSectionKey } from '../../../../shared/types';
 import { LOCKABLE_SECTION_LABELS } from '../../../../shared/collab';
-
-const AVATAR_COLORS = ['#2563eb', '#7c3aed', '#059669', '#d97706', '#db2777', '#0891b2'];
-
-function colorForName(name: string): string {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
-  }
-  return AVATAR_COLORS[hash % AVATAR_COLORS.length];
-}
+import { colorForCollaborator } from './LiveCursorsOverlay';
 
 function initialsFor(name: string): string {
   const parts = (name || 'M').trim().split(/\s+/).filter(Boolean);
@@ -26,7 +17,9 @@ function sectionLabel(sec: string): string {
 export const TopbarPresenceAvatars: React.FC<{
   collaborators: CollaboratorPresence[];
   align?: 'left' | 'right';
-}> = ({ collaborators, align = 'right' }) => {
+  showCursors?: boolean;
+  onToggleCursors?: () => void;
+}> = ({ collaborators, align = 'right', showCursors = true, onToggleCursors }) => {
   const [open, setOpen] = useState(false);
   const others = collaborators.filter((c) => !c.isSelf);
 
@@ -55,7 +48,7 @@ export const TopbarPresenceAvatars: React.FC<{
             <span
               key={c.sessionId}
               className="presence-avatar"
-              style={{ background: colorForName(c.memberName) }}
+              style={{ background: colorForCollaborator(c.memberName) }}
             >
               {initialsFor(c.memberName)}
             </span>
@@ -77,14 +70,14 @@ export const TopbarPresenceAvatars: React.FC<{
               <span>Teammates on This Report</span>
             </div>
             <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              Updates live every 15 seconds
+              Live cursors &amp; section sync active
             </div>
           </div>
           {others.map((c) => (
             <div key={c.sessionId} className="presence-member-row">
               <span
                 className="presence-avatar"
-                style={{ background: colorForName(c.memberName), marginLeft: 0 }}
+                style={{ background: colorForCollaborator(c.memberName), marginLeft: 0 }}
               >
                 {initialsFor(c.memberName)}
               </span>
@@ -99,6 +92,24 @@ export const TopbarPresenceAvatars: React.FC<{
               <span className="presence-live-dot" />
             </div>
           ))}
+          {onToggleCursors && (
+            <>
+              <div className="menu-divider" />
+              <button
+                type="button"
+                className="member-menu-item"
+                onClick={onToggleCursors}
+              >
+                <MousePointer2
+                  size={13.5}
+                  style={{ color: showCursors ? 'var(--success)' : 'var(--text-muted)' }}
+                />
+                <span>
+                  Live Cursors: <strong>{showCursors ? 'On' : 'Off'}</strong>
+                </span>
+              </button>
+            </>
+          )}
         </div>
       )}
     </div>
@@ -145,7 +156,7 @@ export const SectionPresenceBanner: React.FC<{
               <span
                 key={c.sessionId}
                 className="presence-avatar"
-                style={{ background: colorForName(c.memberName) }}
+                style={{ background: colorForCollaborator(c.memberName) }}
               >
                 {initialsFor(c.memberName)}
               </span>

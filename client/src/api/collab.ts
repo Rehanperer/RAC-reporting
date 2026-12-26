@@ -1,6 +1,7 @@
 import type {
   ActivityLogEntry,
   CollaboratorPresence,
+  LocalCursorPayload,
   ReportData,
   ReportSnapshotMeta,
   ReportSnapshotRecord,
@@ -30,7 +31,8 @@ export interface PresencePulseResult {
 
 export async function sendPresenceHeartbeat(
   reportId: string,
-  activeSection: string
+  activeSection: string,
+  cursor?: LocalCursorPayload | null
 ): Promise<PresencePulseResult | null> {
   if (!isCloudSyncEnabled()) return null;
   try {
@@ -38,7 +40,12 @@ export async function sendPresenceHeartbeat(
       method: 'POST',
       credentials: 'same-origin',
       headers: CSRF_HEADERS,
-      body: JSON.stringify({ op: 'heartbeat', reportId, activeSection }),
+      body: JSON.stringify({
+        op: 'heartbeat',
+        reportId,
+        activeSection,
+        ...(cursor !== undefined ? { cursor } : {}),
+      }),
     });
     if (!res.ok) return null;
     return (await res.json()) as PresencePulseResult;

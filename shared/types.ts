@@ -382,12 +382,25 @@ export interface ActivityLogEntry {
   createdAt: string;
 }
 
+export interface LocalCursorPayload {
+  x: number; // 0..1 normalized inside active content surface
+  y: number; // 0..1 normalized inside active content surface
+  scope: 'editor' | 'design';
+  clickTs?: number;
+  moved?: boolean;
+}
+
 export interface CollaboratorPresence {
   sessionId: string;
   memberName: string;
   activeSection: string;
   updatedAt: string;
   isSelf?: boolean;
+  cursorX?: number | null;
+  cursorY?: number | null;
+  cursorScope?: 'editor' | 'design' | null;
+  cursorClickTs?: number | null;
+  cursorMovedAt?: string | null;
 }
 
 export interface SavedTemplatePreset {
