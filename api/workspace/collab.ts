@@ -176,6 +176,7 @@ export async function POST(request: Request): Promise<Response> {
       reportId?: string;
       reportTitle?: string;
       activeSection?: string;
+      tabId?: string;
       cursor?: LocalCursorPayload | null;
       snapshotId?: string;
       label?: string;
@@ -191,6 +192,10 @@ export async function POST(request: Request): Promise<Response> {
     const sql = getSql();
     const body = parsed.data;
     const op = body.op;
+
+    // Bind per-tab ID to the authenticated server session hash so multiple tabs work cleanly without spoofing
+    const cleanTabId = cleanShortText(body.tabId || '', 32).replace(/[^a-zA-Z0-9_-]/g, '');
+    const presenceKey = cleanTabId ? `${session.tokenHash}:${cleanTabId}` : session.tokenHash;
 
     if (op === 'heartbeat') {
       const reportId = body.reportId || '';
@@ -220,10 +225,10 @@ export async function POST(request: Request): Promise<Response> {
       const cursorMoved = hasValidCursor && Boolean(rawCursor.moved);
       const cursorCleared = rawCursor === null;
 
-      // Remove this session from any OTHER report so a member never shows on two reports simultaneously
+      // Remove this tab/session from any OTHER report so a tab never shows on two reports simultaneously
       await sql`
         DELETE FROM report_presence
-        WHERE session_hash = ${session.tokenHash} AND report_id <> ${reportId}
+        WHERE session_hash = ${presenceKey} AND report_id <> ${reportId}
       `;
 
       await sql`
@@ -241,7 +246,7 @@ export async function POST(request: Request): Promise<Response> {
         )
         VALUES (
           ${reportId},
-          ${session.tokenHash},
+          ${presenceKey},
           ${session.memberName},
           ${activeSection},
           ${cursorX},
@@ -323,6 +328,11 @@ export async function POST(request: Request): Promise<Response> {
       const collaborators: CollaboratorPresence[] = presenceRows.map((r) => {
         const rec = r as Record<string, unknown>;
         const hash = String(rec.session_hash);
+        const colonIdx = hash.indexOf(':');
+        const safeSessionId =
+          colonIdx > 0
+            ? `${hash.slice(0, 8)}_${hash.slice(colonIdx + 1).slice(-10)}`
+            : hash.slice(0, 12);
         const cx = rec.cursor_x !== null && rec.cursor_x !== undefined ? Number(rec.cursor_x) : null;
         const cy = rec.cursor_y !== null && rec.cursor_y !== undefined ? Number(rec.cursor_y) : null;
         const cScope =
@@ -332,11 +342,11 @@ export async function POST(request: Request): Promise<Response> {
             ? Number(rec.cursor_click_ts)
             : null;
         return {
-          sessionId: hash.slice(0, 12),
+          sessionId: safeSessionId,
           memberName: String(rec.member_name),
           activeSection: String(rec.active_section),
           updatedAt: new Date(String(rec.updated_at)).toISOString(),
-          isSelf: hash === session.tokenHash,
+          isSelf: hash === presenceKey,
           cursorX: cx !== null && Number.isFinite(cx) ? cx : null,
           cursorY: cy !== null && Number.isFinite(cy) ? cy : null,
           cursorScope: cScope,
@@ -357,7 +367,7 @@ export async function POST(request: Request): Promise<Response> {
     if (op === 'leave') {
       await sql`
         DELETE FROM report_presence
-        WHERE session_hash = ${session.tokenHash}
+        WHERE session_hash = ${presenceKey}
       `;
       return jsonResponse({ ok: true });
     }

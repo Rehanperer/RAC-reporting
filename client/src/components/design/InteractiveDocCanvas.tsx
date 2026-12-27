@@ -1474,7 +1474,6 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
             true
           );
         }}
-        onPointerLeave={() => onLocalCursorEvent?.(null)}
       >
         <LiveCursorsOverlay
           collaborators={collaborators}

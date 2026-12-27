@@ -6455,8 +6455,8 @@ textarea {
   user-select: none;
   transform-origin: 2px 2px;
   transition:
-    left 0.85s cubic-bezier(0.22, 1, 0.36, 1),
-    top 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+    left 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    top 0.42s cubic-bezier(0.22, 1, 0.36, 1),
     opacity 0.3s ease;
   will-change: left, top, opacity;
 }

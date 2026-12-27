@@ -427,6 +427,7 @@ export const App: React.FC = () => {
   const [tourStep, setTourStep] = useState<number | null>(null);
   const lockWarnThrottleRef = useRef<number>(0);
   const localCursorRef = useRef<LocalCursorPayload | null | undefined>(undefined);
+  const lastCursorMoveTsRef = useRef<number>(0);
   const hasTeammatesRef = useRef<boolean>(false);
   const immediatePulseRef = useRef<(() => void) | null>(null);
   const lastImmediateTsRef = useRef<number>(0);
@@ -787,9 +788,13 @@ export const App: React.FC = () => {
   const handleLocalCursorEvent = useCallback(
     (cursor: LocalCursorPayload | null, immediate = false) => {
       localCursorRef.current = cursor;
-      if (immediate && hasTeammatesRef.current) {
-        const now = Date.now();
-        if (now - lastImmediateTsRef.current >= 450) {
+      const now = Date.now();
+      if (cursor?.moved) {
+        lastCursorMoveTsRef.current = now;
+      }
+      if (hasTeammatesRef.current) {
+        const minGap = immediate ? 280 : 420;
+        if ((immediate || cursor?.moved) && now - lastImmediateTsRef.current >= minGap) {
           lastImmediateTsRef.current = now;
           immediatePulseRef.current?.();
         }
@@ -819,8 +824,12 @@ export const App: React.FC = () => {
     const scheduleNext = () => {
       if (cancelled) return;
       if (timerId !== null) window.clearTimeout(timerId);
-      // Adaptive cadence: silky ~1.15s multiplayer cursor sync when teammates are present, ultra-light 10s when solo
-      const delayMs = hasTeammatesRef.current ? 1150 : 10000;
+      // Adaptive cadence:
+      // - 450ms silky real-time sync while actively moving with teammates present
+      // - 1100ms smooth receive cadence when teammates are present and locally idle
+      // - 4000ms fast discovery when solo so a newly joining teammate/tab appears promptly
+      const recentlyMoved = Date.now() - lastCursorMoveTsRef.current < 3500;
+      const delayMs = hasTeammatesRef.current ? (recentlyMoved ? 450 : 1100) : 4000;
       timerId = window.setTimeout(() => void ping(), delayMs);
     };
 
@@ -870,9 +879,13 @@ export const App: React.FC = () => {
     const onVisibility = () => {
       if (!document.hidden) void ping();
     };
+    const onFocus = () => {
+      if (!document.hidden) void ping();
+    };
     const onUnload = () => sendPresenceLeave();
 
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
     window.addEventListener('pagehide', onUnload);
     window.addEventListener('beforeunload', onUnload);
 
@@ -881,6 +894,7 @@ export const App: React.FC = () => {
       immediatePulseRef.current = null;
       if (timerId !== null) window.clearTimeout(timerId);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
       window.removeEventListener('pagehide', onUnload);
       window.removeEventListener('beforeunload', onUnload);
     };
@@ -3583,9 +3597,6 @@ export const App: React.FC = () => {
                       },
                       true
                     );
-                  }}
-                  onPointerLeave={() => {
-                    if (isCloudMode) handleLocalCursorEvent(null);
                   }}
                 >
                   <LiveCursorsOverlay

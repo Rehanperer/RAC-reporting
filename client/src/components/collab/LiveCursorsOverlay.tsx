@@ -30,7 +30,8 @@ export const LiveCursorsOverlay: React.FC<LiveCursorsOverlayProps> = ({
   enabled,
   counterScale = 1,
 }) => {
-  const [now, setNow] = useState(() => Date.now());
+  const [, setTick] = useState(0);
+  const now = Date.now();
 
   const activeCursors = enabled
     ? collaborators.filter((c) => {
@@ -54,7 +55,7 @@ export const LiveCursorsOverlay: React.FC<LiveCursorsOverlayProps> = ({
   // Re-evaluate idle fade/hide smoothly every 3s only when cursors are present
   useEffect(() => {
     if (!enabled || collaborators.length === 0) return;
-    const t = window.setInterval(() => setNow(Date.now()), 3000);
+    const t = window.setInterval(() => setTick((n) => n + 1), 3000);
     return () => window.clearInterval(t);
   }, [enabled, collaborators.length]);
 

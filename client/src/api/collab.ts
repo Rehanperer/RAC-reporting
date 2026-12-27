@@ -22,6 +22,31 @@ const CSRF_HEADERS: Record<string, string> = {
   'X-Requested-With': 'RAC-Studio',
 };
 
+const TAB_ID_STORAGE_KEY = 'rac_presence_tab_id_v1';
+let memoryTabId: string | null = null;
+
+/**
+ * Per-tab presence identifier stored in sessionStorage (isolated per browser tab)
+ * so two tabs in the same browser can collaborate and display each other's cursors.
+ */
+export function getPresenceTabId(): string {
+  if (memoryTabId) return memoryTabId;
+  try {
+    const existing = sessionStorage.getItem(TAB_ID_STORAGE_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{4,32}$/.test(existing)) {
+      memoryTabId = existing;
+      return existing;
+    }
+    const created = `t_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    sessionStorage.setItem(TAB_ID_STORAGE_KEY, created);
+    memoryTabId = created;
+    return created;
+  } catch {
+    memoryTabId = `t_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    return memoryTabId;
+  }
+}
+
 export interface PresencePulseResult {
   collaborators: CollaboratorPresence[];
   latestVersion: number | null;
@@ -44,6 +69,7 @@ export async function sendPresenceHeartbeat(
         op: 'heartbeat',
         reportId,
         activeSection,
+        tabId: getPresenceTabId(),
         ...(cursor !== undefined ? { cursor } : {}),
       }),
     });
@@ -62,7 +88,7 @@ export function sendPresenceLeave(): void {
       credentials: 'same-origin',
       keepalive: true,
       headers: CSRF_HEADERS,
-      body: JSON.stringify({ op: 'leave' }),
+      body: JSON.stringify({ op: 'leave', tabId: getPresenceTabId() }),
     }).catch(() => {});
   } catch {
     // ignore unload errors
