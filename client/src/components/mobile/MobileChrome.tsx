@@ -186,6 +186,13 @@ export const MobileSectionStrip: React.FC<MobileSectionStripProps> = ({
 
   return (
     <div className="mobile-section-strip">
+      {/* Slim cool gradient progress rail right under the mobile top bar */}
+      <div className="mobile-progress-rail" aria-hidden="true">
+        <div
+          className={`mobile-progress-rail-fill${audit.completionPct === 100 && audit.mandatoryMissing === 0 ? ' complete' : ''}`}
+          style={{ width: `${Math.max(audit.completionPct, 4)}%` }}
+        />
+      </div>
       <div className="mobile-section-bar">
         <button type="button" className="mobile-section-trigger" onClick={onOpenSectionSheet}>
           <List size={15} style={{ color: 'var(--accent)', flexShrink: 0 }} />

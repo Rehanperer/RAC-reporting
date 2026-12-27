@@ -32,7 +32,6 @@ import {
   User,
   HelpCircle,
   Keyboard,
-  MoreHorizontal,
   Plus,
   Sparkles,
   Sliders,
@@ -45,8 +44,19 @@ import {
   History,
   Activity,
   Search,
+  Bookmark,
+  Calendar,
+  BookOpen,
+  Wallet,
+  Megaphone,
+  Handshake,
+  Trophy,
+  Camera,
+  Star,
+  Wrench,
 } from 'lucide-react';
 import {
+  computeReportTotals,
   createDefaultClubDirectory,
   createDefaultDesignConfig,
   createEmptyReport,
@@ -158,6 +168,7 @@ import {
   WorkspaceLoader,
   type RocketLaunchState,
 } from './components/ui/MotionEffects';
+import { ReportProgressCard } from './components/ui/ReportProgressCard';
 
 const PreviewPane = lazy(() =>
   import('./components/preview/PreviewPane').then((m) => ({ default: m.PreviewPane }))
@@ -224,11 +235,40 @@ interface NavSubItem {
   label: string;
 }
 
-const SECTIONS: Array<{ id: SectionId; label: string; warnKey?: string; subItems?: NavSubItem[] }> = [
-  { id: 'cover', label: 'Cover Page' },
-  { id: 'sec01', label: '01 Initial', warnKey: '01 Initial' },
+type SidebarGroupId = 'setup' | 'core' | 'impact' | 'media';
+
+const SIDEBAR_GROUPS: Array<{ id: SidebarGroupId; label: string }> = [
+  { id: 'setup', label: 'Setup' },
+  { id: 'core', label: 'Core Details' },
+  { id: 'impact', label: 'PR & Outcomes' },
+  { id: 'media', label: 'Media & Summary' },
+];
+
+const SECTION_ICONS: Record<SectionId, { icon: React.ReactNode; tone: string }> = {
+  cover: { icon: <Bookmark size={13} />, tone: 'blue' },
+  sec01: { icon: <Calendar size={13} />, tone: 'blue' },
+  sec02: { icon: <BookOpen size={13} />, tone: 'violet' },
+  sec03: { icon: <Users size={13} />, tone: 'violet' },
+  sec04: { icon: <Wallet size={13} />, tone: 'emerald' },
+  sec05: { icon: <Megaphone size={13} />, tone: 'rose' },
+  sec06: { icon: <Handshake size={13} />, tone: 'amber' },
+  sec07: { icon: <Trophy size={13} />, tone: 'amber' },
+  sec08: { icon: <Camera size={13} />, tone: 'rose' },
+  summary: { icon: <Star size={13} />, tone: 'emerald' },
+};
+
+const SECTIONS: Array<{
+  id: SectionId;
+  group: SidebarGroupId;
+  label: string;
+  warnKey?: string;
+  subItems?: NavSubItem[];
+}> = [
+  { id: 'cover', group: 'setup', label: 'Cover Page' },
+  { id: 'sec01', group: 'setup', label: '01 Initial', warnKey: '01 Initial' },
   {
     id: 'sec02',
+    group: 'core',
     label: '02 Description',
     warnKey: '02 Description',
     subItems: [
@@ -240,6 +280,7 @@ const SECTIONS: Array<{ id: SectionId; label: string; warnKey?: string; subItems
   },
   {
     id: 'sec03',
+    group: 'core',
     label: '03 Committee & Attendance',
     warnKey: '03 Committee & Attendance',
     subItems: [
@@ -251,6 +292,7 @@ const SECTIONS: Array<{ id: SectionId; label: string; warnKey?: string; subItems
   },
   {
     id: 'sec04',
+    group: 'core',
     label: '04 Finance',
     warnKey: '04 Finance',
     subItems: [
@@ -260,6 +302,7 @@ const SECTIONS: Array<{ id: SectionId; label: string; warnKey?: string; subItems
   },
   {
     id: 'sec05',
+    group: 'impact',
     label: '05 Planning & PR',
     warnKey: '05 Planning',
     subItems: [
@@ -270,6 +313,7 @@ const SECTIONS: Array<{ id: SectionId; label: string; warnKey?: string; subItems
   },
   {
     id: 'sec06',
+    group: 'impact',
     label: '06 Stakeholders',
     subItems: [
       { id: 'sec06-beneficiaries', label: 'Beneficiaries' },
@@ -278,6 +322,7 @@ const SECTIONS: Array<{ id: SectionId; label: string; warnKey?: string; subItems
   },
   {
     id: 'sec07',
+    group: 'impact',
     label: '07 Outcomes & Scope',
     subItems: [
       { id: 'sec07-short', label: 'Short Term' },
@@ -285,8 +330,8 @@ const SECTIONS: Array<{ id: SectionId; label: string; warnKey?: string; subItems
       { id: 'sec07-scope', label: 'Scope for Improvement' },
     ],
   },
-  { id: 'sec08', label: '08 Photographs' },
-  { id: 'summary', label: 'Annual Report Summary' },
+  { id: 'sec08', group: 'media', label: '08 Photographs' },
+  { id: 'summary', group: 'media', label: 'Annual Report Summary' },
 ];
 
 function newReportId(): string {
@@ -1186,6 +1231,60 @@ export const App: React.FC = () => {
         ? runPreSubmissionAudit(deferredReport)
         : { issues: [], mandatoryMissing: 0, qualityWarnings: 0, tipsCount: 0, completionPct: 0 },
     [deferredReport]
+  );
+
+  const reportTotals = useMemo(
+    () =>
+      deferredReport
+        ? computeReportTotals(deferredReport)
+        : {
+            rotaractParticipants: 0,
+            dscParticipants: 0,
+            otherParticipants: 0,
+            totalParticipants: 0,
+            totalVolunteerHours: 0,
+            totalIncome: 0,
+            totalExpense: 0,
+            netBalance: 0,
+            sdgsMetCount: 0,
+            sdgsMetSummary: '',
+          },
+    [deferredReport]
+  );
+
+  const activeSectionIssues = useMemo(
+    () => audit.issues.filter((i) => i.sectionId === activeSection),
+    [audit.issues, activeSection]
+  );
+
+  const handleOpenDirectoryModal = useCallback(() => setShowDirectoryModal(true), []);
+  const handleOpenAuditModal = useCallback(
+    () => setAuditModalState({ open: true, fromExport: false }),
+    []
+  );
+  const handleOpenActiveBulkImport = useCallback((target: BulkTableTarget) => {
+    setBulkImportModal({ open: true, target, reportId: activeReportRef.current?.id ?? null });
+  }, []);
+  const handleLockActiveSection = useCallback(
+    (sec: LockableSectionKey, role?: string, note?: string) => {
+      const id = activeReportRef.current?.id;
+      if (id) handleLockSection(id, sec, role, note);
+    },
+    [handleLockSection]
+  );
+  const handleUnlockActiveSection = useCallback(
+    (sec: LockableSectionKey) => {
+      const id = activeReportRef.current?.id;
+      if (id) handleUnlockSection(id, sec);
+    },
+    [handleUnlockSection]
+  );
+  const handleToggleActiveReportLock = useCallback(
+    (lock: boolean, role?: string, note?: string) => {
+      const id = activeReportRef.current?.id;
+      if (id) handleToggleReportLock(id, lock, role, note);
+    },
+    [handleToggleReportLock]
   );
 
   const handleSaveDirectory = useCallback(
@@ -2678,41 +2777,31 @@ export const App: React.FC = () => {
             </span>
           </span>
 
-          {/* Live Completion Progress Pill -> opens Smart Pre-Submission Audit */}
-          <button
-            type="button"
-            className={`readiness-pill${isFullyReady ? ' is-ready' : ''}`}
-            data-tour="btn-readiness"
-            onClick={() => setAuditModalState({ open: true, fromExport: false })}
-            title="Open Smart Pre-Submission Audit (Alt + A)"
-          >
-            <ShieldCheck
-              size={13}
-              style={{
-                color:
-                  audit.mandatoryMissing === 0 && audit.qualityWarnings === 0
-                    ? 'var(--success)'
-                    : 'var(--accent)',
-              }}
-            />
-            <span>{audit.completionPct}%</span>
-            <span className="readiness-bar hide-on-tight">
-              <span
-                className="readiness-bar-fill"
+          {/* Compact progress pill in topbar ONLY when sidebar is hidden or in Focus Mode */}
+          {(isZenActive || !sidebarOpen) && (
+            <button
+              type="button"
+              className={`readiness-pill${isFullyReady ? ' is-ready' : ''}`}
+              data-tour="btn-readiness"
+              onClick={handleOpenAuditModal}
+              title="Open Smart Pre-Submission Audit (Alt + A)"
+            >
+              <ShieldCheck
+                size={13}
                 style={{
-                  width: `${audit.completionPct}%`,
-                  background:
+                  color:
                     audit.mandatoryMissing === 0 && audit.qualityWarnings === 0
                       ? 'var(--success)'
                       : 'var(--accent)',
                 }}
               />
-            </span>
-          </button>
+              <span>{audit.completionPct}%</span>
+            </button>
+          )}
         </div>
 
         <div className="topbar-center">
-          <div className="segmented">
+          <div className="segmented mode-segmented">
             <button
               type="button"
               className={appMode === 'data' ? 'active' : ''}
@@ -2735,40 +2824,16 @@ export const App: React.FC = () => {
         </div>
 
         <div className="topbar-right">
-          <button
-            type="button"
-            className="btn btn-sm"
-            data-tour="btn-directory"
-            onClick={() => setShowDirectoryModal(true)}
-            title="Saved Club Members, Rotaract Clubs & Frequent Partners (Alt + U)"
-          >
-            <Users size={14} /> <span className="hide-on-tight">Directory</span>
-          </button>
-          {appMode === 'data' && (
-            <>
-              <button
-                type="button"
-                className={`btn btn-sm ${focusMode ? 'btn-primary' : ''}`}
-                onClick={() => setFocusMode((f) => !f)}
-                title="Focus / Zen Writing Mode (Cmd/Ctrl + \\)"
-              >
-                {focusMode ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-                <span className="hide-on-tight">{focusMode ? 'Exit Focus' : 'Focus'}</span>
-              </button>
-              {!focusMode && (
-                <button
-                  type="button"
-                  className={`btn btn-sm btn-icon ${mt.state.rightDock ? '' : 'btn-primary'}`}
-                  onClick={() => {
-                    if (mt.state.rightDock) mt.setDock('right', null);
-                    else mt.setDock('right', { kind: 'preview' });
-                  }}
-                  title={mt.state.rightDock ? 'Hide right split pane (Alt + R)' : 'Show Live Preview pane (Alt + R)'}
-                >
-                  <PanelRight size={15} />
-                </button>
-              )}
-            </>
+          {isZenActive && (
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => setFocusMode(false)}
+              title="Exit Focus Mode (Cmd/Ctrl + \\)"
+            >
+              <Minimize2 size={14} />
+              <span>Exit Focus</span>
+            </button>
           )}
           {appMode === 'design' && (
             <button
@@ -2781,25 +2846,28 @@ export const App: React.FC = () => {
             </button>
           )}
 
-          {/* Clean Overflow Tools & Utilities Menu */}
+          {/* Clean Grouped Tools Menu (Directory, History, Export, Focus, Theme, Guide) */}
           <div style={{ position: 'relative' }} onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
-              className={`btn btn-sm btn-icon${showToolsMenu ? ' btn-primary' : ''}`}
+              data-tour="btn-directory"
+              className={`btn btn-sm${showToolsMenu ? ' btn-primary' : ''}`}
               onClick={() => {
                 setShowNewMenu(false);
                 setShowMemberMenu(false);
                 setShowToolsMenu((v) => !v);
               }}
-              title="More tools: Import DOCX, Print/PDF, JSON, Guide, Shortcuts & Theme"
+              title="Club Directory, History, PDF, Import DOCX, Focus, Theme & Help"
             >
-              <MoreHorizontal size={15} />
+              <Wrench size={13.5} />
+              <span className="hide-on-tight">Tools</span>
+              <ChevronDown size={12} style={{ opacity: 0.7 }} />
             </button>
             {showToolsMenu && (
-              <div className="member-menu-popover" style={{ minWidth: 236 }}>
+              <div className="member-menu-popover" style={{ minWidth: 250 }}>
                 <div className="member-menu-header">
-                  <div style={{ fontWeight: 600, fontSize: 11.5, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                    Files &amp; Export
+                  <div style={{ fontWeight: 600, fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    Club &amp; History
                   </div>
                 </div>
                 <button
@@ -2807,12 +2875,12 @@ export const App: React.FC = () => {
                   className="member-menu-item"
                   onClick={() => {
                     setShowToolsMenu(false);
-                    setShowCommandPalette(true);
+                    setShowDirectoryModal(true);
                   }}
                 >
-                  <Search size={13.5} style={{ color: 'var(--accent)' }} />
-                  <span>Command Palette</span>
-                  <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>⌘K</kbd>
+                  <Users size={13.5} style={{ color: 'var(--accent)' }} />
+                  <span>Directory</span>
+                  <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>Alt+U</kbd>
                 </button>
                 <button
                   type="button"
@@ -2822,7 +2890,7 @@ export const App: React.FC = () => {
                     setHistoryModal({ open: true, tab: 'history' });
                   }}
                 >
-                  <History size={13.5} style={{ color: 'var(--accent)' }} />
+                  <History size={13.5} style={{ color: '#8b5cf6' }} />
                   <span>Version History</span>
                   <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>Alt+H</kbd>
                 </button>
@@ -2837,7 +2905,24 @@ export const App: React.FC = () => {
                   <Activity size={13.5} style={{ color: 'var(--success)' }} />
                   <span>Activity Audit Trail</span>
                 </button>
+                <button
+                  type="button"
+                  className="member-menu-item"
+                  onClick={() => {
+                    setShowToolsMenu(false);
+                    setShowCommandPalette(true);
+                  }}
+                >
+                  <Search size={13.5} style={{ color: 'var(--accent)' }} />
+                  <span>Command Palette</span>
+                  <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>⌘K</kbd>
+                </button>
                 <div className="menu-divider" />
+                <div className="member-menu-header" style={{ paddingTop: 4 }}>
+                  <div style={{ fontWeight: 600, fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    Files &amp; Export
+                  </div>
+                </div>
                 <button
                   type="button"
                   className="member-menu-item"
@@ -2874,19 +2959,35 @@ export const App: React.FC = () => {
                   <span>Export JSON Backup</span>
                   <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>⌘⇧E</kbd>
                 </button>
+                <div className="menu-divider" />
+                <div className="member-menu-header" style={{ paddingTop: 4 }}>
+                  <div style={{ fontWeight: 600, fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    View &amp; Help
+                  </div>
+                </div>
+                {appMode === 'data' && (
+                  <button
+                    type="button"
+                    className="member-menu-item"
+                    onClick={() => {
+                      setShowToolsMenu(false);
+                      setFocusMode((f) => !f);
+                    }}
+                  >
+                    {focusMode ? <Minimize2 size={13.5} /> : <Maximize2 size={13.5} />}
+                    <span>{focusMode ? 'Exit Focus' : 'Focus Mode'}</span>
+                    <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>⌘\</kbd>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="member-menu-item"
-                  onClick={() => {
-                    setShowToolsMenu(false);
-                    setShowAiDrawer((o) => !o);
-                  }}
+                  onClick={() => cycleTheme()}
                 >
-                  <Sparkles size={13.5} style={{ color: 'var(--accent)' }} />
-                  <span>Rotaract AI Copilot</span>
-                  <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>Alt+I</kbd>
+                  {preference === 'light' ? <Sun size={13.5} /> : preference === 'dark' ? <Moon size={13.5} /> : <Monitor size={13.5} />}
+                  <span>Theme: <strong style={{ textTransform: 'capitalize' }}>{preference}</strong></span>
+                  <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>Alt+T</kbd>
                 </button>
-                <div className="menu-divider" />
                 <button
                   type="button"
                   className="member-menu-item"
@@ -2909,15 +3010,6 @@ export const App: React.FC = () => {
                   <Keyboard size={13.5} />
                   <span>Keyboard Shortcuts</span>
                   <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>⌘/</kbd>
-                </button>
-                <button
-                  type="button"
-                  className="member-menu-item"
-                  onClick={() => cycleTheme()}
-                >
-                  {preference === 'light' ? <Sun size={13.5} /> : preference === 'dark' ? <Moon size={13.5} /> : <Monitor size={13.5} />}
-                  <span>Theme: <strong style={{ textTransform: 'capitalize' }}>{preference}</strong></span>
-                  <kbd className="shortcut-kbd" style={{ marginLeft: 'auto' }}>Alt+T</kbd>
                 </button>
               </div>
             )}
@@ -2990,7 +3082,7 @@ export const App: React.FC = () => {
 
           <button
             type="button"
-            className="btn btn-primary"
+            className={`btn btn-primary btn-export-cta${isFullyReady ? ' is-ready' : ''}`}
             data-tour="btn-export"
             onClick={handleExportClick}
             disabled={exporting}
@@ -3026,6 +3118,8 @@ export const App: React.FC = () => {
           onToggleCursors={handleToggleLiveCursors}
           hasSplitActive={hasSplitActive}
           hasScratchpadOpen={hasScratchpadOpen}
+          hasRightDock={Boolean(mt.state.rightDock)}
+          focusMode={focusMode}
           floatingWindows={mt.state.floatingWindows}
           workspaceRef={mt.workspaceRef}
           onSelectTab={(repId) => {
@@ -3051,6 +3145,14 @@ export const App: React.FC = () => {
             mt.toggleSplitEditor();
           }}
           onToggleScratchpad={() => mt.toggleScratchpad()}
+          onToggleRightPreview={() => {
+            if (mt.state.rightDock) mt.setDock('right', null);
+            else mt.setDock('right', { kind: 'preview' });
+          }}
+          onToggleFocusMode={() => {
+            setAppMode('data');
+            setFocusMode((f) => !f);
+          }}
           onOpenWindow={(kind, repId) => {
             if (kind === 'ai') setShowAiDrawer(false);
             mt.openFloatingWindow(kind, { targetReportId: repId });
@@ -3091,6 +3193,17 @@ export const App: React.FC = () => {
           <div className="tablet-drawer-scrim" onClick={() => setSidebarOpen(false)} />
           <nav className="sidebar" data-tour="sidebar-nav">
             <div className="sidebar-scroll">
+              <ReportProgressCard
+                audit={audit}
+                totals={reportTotals}
+                photosCount={renderReport.photos.length}
+                onOpenAudit={handleOpenAuditModal}
+                onJumpToSection={(secId, subId) => {
+                  setAppMode('data');
+                  navigateToSubSection(secId, subId);
+                }}
+              />
+
               <div className="sidebar-section-label sidebar-section-header">
                 <span>Report Sections</span>
                 <button
@@ -3112,85 +3225,97 @@ export const App: React.FC = () => {
                   {openSubCount > 0 ? 'Collapse' : 'Expand all'}
                 </button>
               </div>
-              {SECTIONS.map((sec) => {
-                const secIssues = audit.issues.filter(
-                  (i) => i.sectionId === sec.id && (i.severity === 'mandatory' || i.severity === 'warning')
-                );
-                const hasSub = Boolean(sec.subItems && sec.subItems.length > 0);
-                const isExpanded = hasSub && Boolean(expandedSections[sec.id]);
+              {SIDEBAR_GROUPS.map((grp) => (
+                <div key={grp.id} className="sidebar-chapter-group">
+                  <div className="sidebar-chapter-label">{grp.label}</div>
+                  {SECTIONS.filter((sec) => sec.group === grp.id).map((sec) => {
+                    const secIssues = audit.issues.filter(
+                      (i) => i.sectionId === sec.id && (i.severity === 'mandatory' || i.severity === 'warning')
+                    );
+                    const hasSub = Boolean(sec.subItems && sec.subItems.length > 0);
+                    const isExpanded = hasSub && Boolean(expandedSections[sec.id]);
+                    const iconMeta = SECTION_ICONS[sec.id];
 
-                return (
-                  <div key={sec.id} className="nav-group">
-                    <div className={`nav-item-row ${activeSection === sec.id ? 'active' : ''}`}>
-                      {hasSub ? (
-                        <button
-                          type="button"
-                          className="nav-chevron"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setExpandedSections(isExpanded ? {} : { [sec.id]: true });
-                          }}
-                          title={isExpanded ? 'Collapse sub-sections' : 'Expand sub-sections'}
-                        >
-                          <ChevronRight size={13} className={`nav-chevron-icon${isExpanded ? ' open' : ''}`} />
-                        </button>
-                      ) : (
-                        <span className="nav-chevron-spacer" />
-                      )}
-                      <button
-                        type="button"
-                        className="nav-item-main"
-                        onClick={() => {
-                          selectSection(sec.id);
-                          if (window.innerWidth <= 860) {
-                            setSidebarOpen(false);
-                          }
-                        }}
-                      >
-                        <span>{sec.label}</span>
-                        {getActiveSectionLock(activeReport, sec.id) && (
-                          <Lock
-                            size={11}
-                            style={{ color: 'var(--warning)', flexShrink: 0, marginLeft: 'auto' }}
-                          />
-                        )}
-                        {sec.warnKey && (
-                          <span className={`nav-badge ${secIssues.length > 0 ? 'warn' : 'ok'}`}>
-                            {secIssues.length > 0 ? secIssues.length : '✓'}
-                          </span>
-                        )}
-                      </button>
-                    </div>
-
-                    {hasSub && sec.subItems && (
-                      <div className={`nav-sub-collapse${isExpanded ? ' open' : ''}`} aria-hidden={!isExpanded}>
-                        <div className="nav-sub-collapse-inner">
-                          <div className="nav-sub-list">
-                            {sec.subItems.map((sub) => {
-                              const subWarn = secIssues.some((i) => i.subSectionId === sub.id);
-                              return (
-                                <button
-                                  key={sub.id}
-                                  type="button"
-                                  tabIndex={isExpanded ? 0 : -1}
-                                  className={`nav-sub-item ${highlightedSubSection === sub.id ? 'active' : ''}`}
-                                  onClick={() => {
-                                    navigateToSubSection(sec.id, sub.id);
-                                    if (window.innerWidth <= 860) setSidebarOpen(false);
-                                  }}
-                                >
-                                  <span>{sub.label}</span>
-                                  {subWarn && <span className="nav-sub-dot" title="Needs attention" />}
-                                </button>
-                              );
-                            })}
-                          </div>
+                    return (
+                      <div key={sec.id} className="nav-group">
+                        <div className={`nav-item-row ${activeSection === sec.id ? 'active' : ''}`}>
+                          {hasSub ? (
+                            <button
+                              type="button"
+                              className="nav-chevron"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExpandedSections(isExpanded ? {} : { [sec.id]: true });
+                              }}
+                              title={isExpanded ? 'Collapse sub-sections' : 'Expand sub-sections'}
+                            >
+                              <ChevronRight size={13} className={`nav-chevron-icon${isExpanded ? ' open' : ''}`} />
+                            </button>
+                          ) : (
+                            <span className="nav-chevron-spacer" />
+                          )}
+                          <button
+                            type="button"
+                            className="nav-item-main"
+                            onClick={() => {
+                              selectSection(sec.id);
+                              if (window.innerWidth <= 860) {
+                                setSidebarOpen(false);
+                              }
+                            }}
+                          >
+                            <span className={`nav-sec-icon ${iconMeta.tone}`} aria-hidden="true">
+                              {iconMeta.icon}
+                            </span>
+                            <span className="nav-sec-label">{sec.label}</span>
+                            {getActiveSectionLock(activeReport, sec.id) && (
+                              <Lock
+                                size={11}
+                                style={{ color: 'var(--warning)', flexShrink: 0, marginLeft: 'auto' }}
+                              />
+                            )}
+                            {sec.warnKey && (
+                              <span
+                                key={`${sec.id}-${secIssues.length === 0 ? 'ok' : 'warn'}`}
+                                className={`nav-badge ${secIssues.length > 0 ? 'warn' : 'ok pop-in'}`}
+                              >
+                                {secIssues.length > 0 ? secIssues.length : '✓'}
+                              </span>
+                            )}
+                          </button>
                         </div>
+
+                        {hasSub && sec.subItems && (
+                          <div className={`nav-sub-collapse${isExpanded ? ' open' : ''}`} aria-hidden={!isExpanded}>
+                            <div className="nav-sub-collapse-inner">
+                              <div className="nav-sub-list">
+                                {sec.subItems.map((sub) => {
+                                  const subWarn = secIssues.some((i) => i.subSectionId === sub.id);
+                                  return (
+                                    <button
+                                      key={sub.id}
+                                      type="button"
+                                      tabIndex={isExpanded ? 0 : -1}
+                                      className={`nav-sub-item ${highlightedSubSection === sub.id ? 'active' : ''}`}
+                                      onClick={() => {
+                                        navigateToSubSection(sec.id, sub.id);
+                                        if (window.innerWidth <= 860) setSidebarOpen(false);
+                                      }}
+                                    >
+                                      <span>{sub.label}</span>
+                                      {subWarn && <span className="nav-sub-dot" title="Needs attention" />}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                );
-              })}
+                    );
+                  })}
+                </div>
+              ))}
             </div>
             <div className="sidebar-footer">
               <button
@@ -3475,9 +3600,9 @@ export const App: React.FC = () => {
                         report={activeReport}
                         isLocked={Boolean(getActiveSectionLock(activeReport, 'sec08'))}
                         lockInfo={getActiveSectionLock(activeReport, 'sec08')}
-                        onLockSection={(sec, role, note) => handleLockSection(activeReport.id, sec, role, note)}
-                        onUnlockSection={(sec) => handleUnlockSection(activeReport.id, sec)}
-                        onToggleReportLock={(lock, role, note) => handleToggleReportLock(activeReport.id, lock, role, note)}
+                        onLockSection={handleLockActiveSection}
+                        onUnlockSection={handleUnlockActiveSection}
+                        onToggleReportLock={handleToggleActiveReportLock}
                         onChange={updateActiveReport}
                         onNotify={notify}
                       />
@@ -3488,18 +3613,16 @@ export const App: React.FC = () => {
                       report={activeReport}
                       metadata={metadata}
                       directory={directory}
-                      sectionIssues={audit.issues.filter((i) => i.sectionId === activeSection)}
+                      sectionIssues={activeSectionIssues}
                       highlightedSubSection={highlightedSubSection}
                       isLocked={Boolean(getActiveSectionLock(activeReport, activeSection))}
                       lockInfo={getActiveSectionLock(activeReport, activeSection)}
                       financeLocked={Boolean(getActiveSectionLock(activeReport, 'sec04'))}
-                      onLockSection={(sec, role, note) => handleLockSection(activeReport.id, sec, role, note)}
-                      onUnlockSection={(sec) => handleUnlockSection(activeReport.id, sec)}
-                      onToggleReportLock={(lock, role, note) => handleToggleReportLock(activeReport.id, lock, role, note)}
-                      onOpenBulkImport={(target) =>
-                        setBulkImportModal({ open: true, target, reportId: activeReport.id })
-                      }
-                      onOpenDirectory={() => setShowDirectoryModal(true)}
+                      onLockSection={handleLockActiveSection}
+                      onUnlockSection={handleUnlockActiveSection}
+                      onToggleReportLock={handleToggleActiveReportLock}
+                      onOpenBulkImport={handleOpenActiveBulkImport}
+                      onOpenDirectory={handleOpenDirectoryModal}
                       onChange={updateActiveReport}
                     />
                   )}

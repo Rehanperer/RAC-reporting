@@ -92,38 +92,64 @@ export const LockControlsBar: React.FC<LockControlsBarProps> = ({
   return (
     <div className="lock-controls-row" data-tour="lock-controls" onClick={(e) => e.stopPropagation()}>
       <div style={{ position: 'relative', display: 'flex', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
-        {showFullReportControl && onToggleReportLock && (
-          <button
-            type="button"
-            className="lock-subtle-btn approve"
-            onClick={() => {
-              setSelectedRole('Secretary');
-              setCustomNote('Approved & ready for District submission');
-              setPickerMode((m) => (m === 'report' ? null : 'report'));
-            }}
-            title="Approve & lock the entire report against accidental edits"
-          >
-            <ShieldCheck size={13} />
-            <span>Approve &amp; Lock Report</span>
-          </button>
-        )}
-
         <button
           type="button"
-          className="lock-subtle-btn"
+          className={`lock-subtle-btn${pickerMode ? ' active' : ''}`}
           onClick={() => {
-            setSelectedRole(section === 'sec04' ? 'Treasurer' : 'Project Chair');
-            setCustomNote(section === 'sec04' ? 'Figures & receipts verified' : 'Section finalized');
-            setPickerMode((m) => (m === 'section' ? null : 'section'));
+            if (pickerMode) {
+              setPickerMode(null);
+              return;
+            }
+            if (showFullReportControl && onToggleReportLock) {
+              setSelectedRole('Secretary');
+              setCustomNote('Approved & ready for District submission');
+              setPickerMode('report');
+            } else {
+              setSelectedRole(section === 'sec04' ? 'Treasurer' : 'Project Chair');
+              setCustomNote(section === 'sec04' ? 'Figures & receipts verified' : 'Section finalized');
+              setPickerMode('section');
+            }
           }}
-          title={`Lock ${secLabel} so teammates or AI cannot overwrite verified entries`}
+          title={
+            showFullReportControl
+              ? 'Lock this section or Approve & Lock the entire report'
+              : `Lock ${secLabel} so teammates or AI cannot overwrite verified entries`
+          }
         >
-          <Lock size={12.5} />
-          <span>Lock {section === 'sec04' ? 'Finance' : 'Section'}</span>
+          <Lock size={12} />
+          <span>{section === 'sec04' ? 'Lock Finance' : 'Lock'}</span>
         </button>
 
         {pickerMode && (
           <div className="lock-popover">
+            {showFullReportControl && onToggleReportLock && (
+              <div className="segmented" style={{ width: '100%', marginBottom: 10 }}>
+                <button
+                  type="button"
+                  style={{ flex: 1, justifyContent: 'center' }}
+                  className={pickerMode === 'section' ? 'active' : ''}
+                  onClick={() => {
+                    setPickerMode('section');
+                    setSelectedRole('Project Chair');
+                    setCustomNote('Section finalized');
+                  }}
+                >
+                  <Lock size={12} /> Lock Section
+                </button>
+                <button
+                  type="button"
+                  style={{ flex: 1, justifyContent: 'center' }}
+                  className={pickerMode === 'report' ? 'active' : ''}
+                  onClick={() => {
+                    setPickerMode('report');
+                    setSelectedRole('Secretary');
+                    setCustomNote('Approved & ready for District submission');
+                  }}
+                >
+                  <ShieldCheck size={12} /> Approve &amp; Lock Report
+                </button>
+              </div>
+            )}
             <div className="lock-popover-title">
               {pickerMode === 'report' ? 'Approve & Lock Entire Report' : `Lock ${secLabel}`}
             </div>

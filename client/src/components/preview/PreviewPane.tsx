@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ZoomIn,
   ZoomOut,
@@ -105,7 +105,7 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [expandedModal]);
 
-  const totals = computeReportTotals(report);
+  const totals = useMemo(() => computeReportTotals(report), [report]);
   const design = report.design;
   const headingColor = design.enabled ? design.headingColor : '#7030A0';
   const tableHeaderColor = design.enabled ? design.tableHeaderColor : '#7030A0';
@@ -132,11 +132,13 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
     }
   }, [activeSection, mode]);
 
-  // Live scroll tracking: updates currentPage as user scrolls through pages
+  // Live scroll tracking (rAF-throttled to prevent layout thrashing during smooth scrolling)
   useEffect(() => {
     const container = scrollRef.current;
     if (!container) return;
-    const onScroll = () => {
+    let rafId: number | null = null;
+    const measure = () => {
+      rafId = null;
       if (Date.now() < programmaticScrollRef.current) return;
       const pages = Array.from(container.querySelectorAll('[data-doc-page]')) as HTMLElement[];
       if (pages.length === 0) return;
@@ -155,10 +157,17 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
           bestIdx = idx;
         }
       });
-      setCurrentPage(bestIdx + 1);
+      setCurrentPage((prev) => (prev === bestIdx + 1 ? prev : bestIdx + 1));
+    };
+    const onScroll = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(measure);
     };
     container.addEventListener('scroll', onScroll, { passive: true });
-    return () => container.removeEventListener('scroll', onScroll);
+    return () => {
+      container.removeEventListener('scroll', onScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
   }, [mode, accurateData, expandedModal]);
 
   // Debounced accurate DOCX render when in accurate mode

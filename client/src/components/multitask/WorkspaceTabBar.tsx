@@ -17,6 +17,10 @@ import {
   Search,
   History,
   Lock,
+  ChevronDown,
+  Maximize2,
+  Minimize2,
+  PanelRight,
 } from 'lucide-react';
 import type { CollaboratorPresence, ReportData } from '../../../../shared/types';
 import { isFullReportLocked } from '../../../../shared/collab';
@@ -39,6 +43,8 @@ interface WorkspaceTabBarProps {
   onToggleCursors?: () => void;
   hasSplitActive: boolean;
   hasScratchpadOpen: boolean;
+  hasRightDock: boolean;
+  focusMode: boolean;
   floatingWindows: FloatingWindowState[];
   workspaceRef: React.RefObject<HTMLDivElement | null>;
   onSelectTab: (reportId: string) => void;
@@ -47,6 +53,8 @@ interface WorkspaceTabBarProps {
   onCreateBlankReport: () => void;
   onToggleSplitEditor: () => void;
   onToggleScratchpad: () => void;
+  onToggleRightPreview: () => void;
+  onToggleFocusMode: () => void;
   onOpenWindow: (kind: WindowKind, reportId?: string) => void;
   onApplyPreset: (preset: WorkspacePresetId) => void;
   onTileWindows: () => void;
@@ -66,6 +74,8 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
   onToggleCursors,
   hasSplitActive,
   hasScratchpadOpen,
+  hasRightDock,
+  focusMode,
   floatingWindows,
   workspaceRef,
   onSelectTab,
@@ -74,6 +84,8 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
   onCreateBlankReport,
   onToggleSplitEditor,
   onToggleScratchpad,
+  onToggleRightPreview,
+  onToggleFocusMode,
   onOpenWindow,
   onApplyPreset,
   onTileWindows,
@@ -272,7 +284,7 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
         </div>
       </div>
 
-      {/* RIGHT: LIVE PRESENCE + MULTITASKING QUICK CONTROLS */}
+      {/* RIGHT: LIVE PRESENCE + CLEAN GROUPED CONTROLS */}
       <div className="multitask-controls" data-tour="multitask-controls">
         <TopbarPresenceAvatars
           collaborators={collaborators}
@@ -286,7 +298,7 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
           data-tour="btn-cmd-palette"
           className="mt-chip-btn cmd-trigger-chip"
           onClick={onOpenCommandPalette}
-          title="Open Global Command Palette — search reports, text, sections, AI & actions (⌘/Ctrl + K)"
+          title="Open Global Command Palette (⌘/Ctrl + K)"
         >
           <Search size={12.5} />
           <span>Search</span>
@@ -298,56 +310,89 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
           data-tour="btn-history"
           className="mt-chip-btn"
           onClick={() => onOpenHistory('history')}
-          title="Open Version History (Time Machine) & Activity Audit Trail (Alt + H)"
+          title="Version History & Activity Log (Alt + H)"
         >
-          <History size={13} />
+          <History size={12.5} />
           <span>History</span>
-        </button>
-
-        <button
-          type="button"
-          className={`mt-chip-btn${hasSplitActive ? ' active' : ''}`}
-          onClick={onToggleSplitEditor}
-          title="Toggle Side-by-Side Split Report / Section Editor (Alt + S)"
-        >
-          <Columns2 size={13} />
-          <span>Split View</span>
-        </button>
-
-        <button
-          type="button"
-          className={`mt-chip-btn${hasScratchpadOpen ? ' active' : ''}`}
-          onClick={onToggleScratchpad}
-          title="Toggle Floating Scratchpad & Meeting Notes (Alt + N)"
-        >
-          <StickyNote size={13} />
-          <span>Notes</span>
         </button>
 
         <div style={{ position: 'relative' }} onClick={(e) => e.stopPropagation()}>
           <button
             type="button"
-            className={`mt-chip-btn${showLayoutsMenu || openFloatCount > 0 ? ' active' : ''}`}
+            className={`mt-chip-btn${showLayoutsMenu || hasSplitActive || hasScratchpadOpen || openFloatCount > 0 ? ' active' : ''}`}
             onClick={() => {
               setShowAddMenu(false);
               setShowLayoutsMenu((v) => !v);
             }}
-            title="Workspace Layouts, Pop-Out Windows & Window Tiling (Alt + W)"
+            title="Workspace views, Split View, Notes, Floating Windows & Layouts"
           >
-            <LayoutGrid size={13} />
-            <span>Layouts</span>
+            <LayoutGrid size={12.5} />
+            <span>Workspace</span>
             {openFloatCount > 0 && <span className="mt-count-dot">{openFloatCount}</span>}
+            <ChevronDown size={11.5} style={{ opacity: 0.7 }} />
           </button>
 
           {showLayoutsMenu && (
             <div className="member-menu-popover layouts-popover">
               <div className="member-menu-header">
-                <div style={{ fontWeight: 700, fontSize: 12.5 }}>Workspace Multitasking</div>
+                <div style={{ fontWeight: 700, fontSize: 12.5 }}>Workspace &amp; Multitasking</div>
                 <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                   Drag any window or report tab to screen edges to snap
                 </div>
               </div>
 
+              <div className="layouts-quick-toggles">
+                <button
+                  type="button"
+                  className={`layout-win-chip${hasSplitActive ? ' active' : ''}`}
+                  onClick={() => {
+                    setShowLayoutsMenu(false);
+                    onToggleSplitEditor();
+                  }}
+                >
+                  <Columns2 size={13} />
+                  <span>Split View</span>
+                  <kbd className="mt-kbd" style={{ marginLeft: 'auto' }}>Alt+S</kbd>
+                </button>
+                <button
+                  type="button"
+                  className={`layout-win-chip${hasScratchpadOpen ? ' active' : ''}`}
+                  onClick={() => {
+                    setShowLayoutsMenu(false);
+                    onToggleScratchpad();
+                  }}
+                >
+                  <StickyNote size={13} />
+                  <span>Notes</span>
+                  <kbd className="mt-kbd" style={{ marginLeft: 'auto' }}>Alt+N</kbd>
+                </button>
+                <button
+                  type="button"
+                  className={`layout-win-chip${hasRightDock ? ' active' : ''}`}
+                  onClick={() => {
+                    setShowLayoutsMenu(false);
+                    onToggleRightPreview();
+                  }}
+                >
+                  <PanelRight size={13} />
+                  <span>{hasRightDock ? 'Hide Preview' : 'Show Preview'}</span>
+                  <kbd className="mt-kbd" style={{ marginLeft: 'auto' }}>Alt+R</kbd>
+                </button>
+                <button
+                  type="button"
+                  className={`layout-win-chip${focusMode ? ' active' : ''}`}
+                  onClick={() => {
+                    setShowLayoutsMenu(false);
+                    onToggleFocusMode();
+                  }}
+                >
+                  {focusMode ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                  <span>{focusMode ? 'Exit Focus' : 'Focus'}</span>
+                  <kbd className="mt-kbd" style={{ marginLeft: 'auto' }}>⌘\</kbd>
+                </button>
+              </div>
+
+              <div className="menu-divider" />
               <div className="layouts-section-title">Split-Screen Presets</div>
               <div className="layouts-preset-list">
                 {WORKSPACE_PRESETS.map((p) => (
