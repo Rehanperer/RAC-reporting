@@ -1036,6 +1036,14 @@ textarea {
   color: #111111 !important;
   box-shadow: var(--shadow-page) !important;
   margin-bottom: 20px !important;
+  height: auto !important;
+  min-height: 11in !important;
+  overflow: visible !important;
+}
+
+.docx-preview-host table {
+  max-width: 100% !important;
+  table-layout: auto !important;
 }
 
 /* =========================================================
@@ -7346,10 +7354,9 @@ textarea {
    PLAYFUL REPORTING STUDIO VISUALS, COOL PROGRESS BAR, LOADERS & 60FPS PERF
    ========================================================================== */
 
-/* Virtualize off-screen live preview pages so typing & scrolling stay locked at 60fps */
+/* Keep preview page wraps unclipped across tall multi-section pages (e.g., Section 02 SDGs) */
 .preview-page-wrap {
-  content-visibility: auto;
-  contain-intrinsic-size: 816px 1086px;
+  overflow: visible;
 }
 
 /* Vibrant reporting-themed brand orb & top activity gradient */

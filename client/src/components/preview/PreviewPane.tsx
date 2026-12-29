@@ -51,6 +51,55 @@ const PHOTO_GROUP_TITLES: Record<PhotoGroup, string> = {
   post: 'Post-Event Photographs',
 };
 
+/**
+ * Preview-only preprocessor for `docx-preview`:
+ * `docx-preview`'s `parseTableRow` ignores `<w:sdt>` elements wrapping `<w:tc>` cells,
+ * which previously dropped the 3rd column (all 17 SDG sub-goals), Rotary Focus Areas,
+ * Section 01 dropdowns, and PR Link dropdowns in Accurate DOCX preview.
+ * Unwrapping `<w:sdt>` into `<w:sdtContent>` ONLY in this ephemeral preview buffer
+ * makes every table cell render completely while leaving exported `.docx` content controls intact.
+ */
+async function prepareDocxForBrowserPreview(arrayBuf: ArrayBuffer): Promise<ArrayBuffer> {
+  try {
+    const JSZip = (await import('jszip')).default;
+    const zip = await JSZip.loadAsync(arrayBuf);
+    const docFile = zip.file('word/document.xml');
+    if (!docFile) return arrayBuf;
+
+    const xmlText = await docFile.async('string');
+    const parser = new DOMParser();
+    const xmlDoc = parser.parseFromString(xmlText, 'application/xml');
+    if (xmlDoc.getElementsByTagName('parsererror').length > 0) return arrayBuf;
+
+    const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+    let guard = 0;
+    while (guard++ < 10) {
+      const sdts = Array.from(xmlDoc.getElementsByTagNameNS(W_NS, 'sdt'));
+      if (sdts.length === 0) break;
+      for (let i = sdts.length - 1; i >= 0; i--) {
+        const sdt = sdts[i];
+        const parent = sdt.parentNode;
+        if (!parent) continue;
+        const sdtContent = Array.from(sdt.childNodes).find(
+          (n) => n.nodeType === 1 && (n as Element).localName === 'sdtContent'
+        );
+        if (sdtContent) {
+          while (sdtContent.firstChild) {
+            parent.insertBefore(sdtContent.firstChild, sdt);
+          }
+        }
+        parent.removeChild(sdt);
+      }
+    }
+
+    const serialized = new XMLSerializer().serializeToString(xmlDoc);
+    zip.file('word/document.xml', serialized);
+    return await zip.generateAsync({ type: 'arraybuffer' });
+  } catch {
+    return arrayBuf;
+  }
+}
+
 const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
   report,
   metadata,
@@ -67,6 +116,7 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
   const [loadingAccurate, setLoadingAccurate] = useState(false);
   const [accurateError, setAccurateError] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
+  const [docxRenderedPages, setDocxRenderedPages] = useState(1);
   const [showInfoTip, setShowInfoTip] = useState(false);
   const [expandedModal, setExpandedModal] = useState(false);
 
@@ -221,16 +271,21 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
     }
 
     let cancelled = false;
-    import('docx-preview')
-      .then(({ renderAsync }) => {
+    Promise.all([import('docx-preview'), prepareDocxForBrowserPreview(arrayBuf)])
+      .then(([{ renderAsync }, previewReadyBuf]) => {
         if (cancelled || !docxHostRef.current) return;
-        return renderAsync(arrayBuf, docxHostRef.current, undefined, {
+        return renderAsync(previewReadyBuf, docxHostRef.current, undefined, {
           className: 'docx',
           inWrapper: true,
           ignoreWidth: false,
-          ignoreHeight: false,
+          ignoreHeight: true,
           breakPages: true,
           useBase64URL: true,
+        }).then(() => {
+          if (cancelled || !docxHostRef.current) return;
+          const sections = docxHostRef.current.querySelectorAll('section.docx');
+          sections.forEach((sec) => sec.setAttribute('data-doc-page', ''));
+          setDocxRenderedPages(Math.max(1, sections.length));
         });
       })
       .catch((err) => {
@@ -250,7 +305,7 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
       ? totalLivePages
       : accurateData?.engine === 'libreoffice' && accurateData.pages
         ? accurateData.pages.length
-        : 1;
+        : docxRenderedPages;
 
   const scrollToPage = (pageNum: number) => {
     const clamped = Math.max(1, Math.min(totalPages, pageNum));
@@ -725,12 +780,70 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
                       </div>
                     ))}
                 </div>
-                <div style={{ fontWeight: 700, marginBottom: 4 }}>Selected SDGs ({totals.sdgsMetCount})</div>
-                <div style={{ fontSize: 12, marginBottom: 10 }}>{totals.sdgsMetSummary || 'None selected'}</div>
-                <div style={{ fontWeight: 700, marginBottom: 4 }}>Rotary Focus Areas</div>
-                <div style={{ fontSize: 12, marginBottom: hasRichContent(report.otherGoals) ? 10 : 0 }}>
-                  {report.rotaryFocusAreas.filter(Boolean).join(' • ') || 'None selected'}
+                <div style={{ fontWeight: 700, marginBottom: 6 }}>
+                  Sustainable Development Goals * ({totals.sdgsMetCount} selected)
                 </div>
+                <table style={tblStyle}>
+                  <thead>
+                    <tr>
+                      <th style={{ ...thStyle, width: 74 }}>SDG</th>
+                      <th style={{ ...thStyle, width: 195 }}>Main Goal</th>
+                      <th style={thStyle}>Sub-Goal</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {metadata?.sdgs && metadata.sdgs.length > 0 ? (
+                      metadata.sdgs.map((sdg) => {
+                        const chosen = (report.sdgSelections[sdg.number] || '').trim();
+                        return (
+                          <tr
+                            key={sdg.number}
+                            style={{ background: chosen ? '#f5f3ff' : '#ffffff' }}
+                          >
+                            <td style={{ ...tdStyle, fontWeight: chosen ? 700 : 500 }}>{sdg.label}</td>
+                            <td style={tdStyle}>{sdg.mainGoal}</td>
+                            <td
+                              style={{
+                                ...tdStyle,
+                                fontWeight: chosen ? 600 : 400,
+                                color: chosen ? '#111111' : '#6b7280',
+                              }}
+                            >
+                              {chosen || '—'}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    ) : (
+                      <tr>
+                        <td colSpan={3} style={tdStyle}>
+                          {totals.sdgsMetSummary || 'None selected'}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+
+                <div style={{ fontWeight: 700, marginBottom: 6 }}>Rotary Focus Areas *</div>
+                <table style={{ ...tblStyle, width: '78%' }}>
+                  <thead>
+                    <tr>
+                      <th style={{ ...thStyle, width: 58 }}>No.</th>
+                      <th style={thStyle}>Rotary Focus Area</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.rotaryFocusAreas.map((area, idx) => (
+                      <tr key={idx} style={{ background: area ? '#f5f3ff' : '#ffffff' }}>
+                        <td style={tdStyle}>{idx + 1}</td>
+                        <td style={{ ...tdStyle, fontWeight: area ? 600 : 400, color: area ? '#111111' : '#6b7280' }}>
+                          {area || '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
                 {hasRichContent(report.otherGoals) && (
                   <>
                     <div style={{ fontWeight: 700, marginBottom: 4 }}>Other Goals</div>
