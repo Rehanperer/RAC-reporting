@@ -1,5 +1,6 @@
 import type { AiChatHistoryMessage, AiWorkspaceSnapshot, WritingStyleId } from '../../shared/aiTypes.js';
-import { runGroqAssistant } from '../_lib/groq.js';
+import type { DropdownOption, SdgMetadata } from '../../shared/types.js';
+import { runGroqAssistant, runGroqSdgAutoMapper } from '../_lib/groq.js';
 import {
   getAuthenticatedSession,
   isCloudConfigured,
@@ -49,14 +50,34 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     const parsed = await parseJsonBody<{
+      mode?: 'chat' | 'auto_map_sdgs';
       messages?: AiChatHistoryMessage[];
       snapshot?: AiWorkspaceSnapshot;
       writingStyle?: WritingStyleId;
       allowTools?: boolean;
+      reportText?: string;
+      sdgs?: SdgMetadata[];
+      rotaryFocusAreas?: DropdownOption[];
     }>(request, 384 * 1024);
 
     if (!parsed.ok) {
       return jsonResponse({ error: parsed.error }, parsed.status);
+    }
+
+    if (parsed.data.mode === 'auto_map_sdgs') {
+      const reportText = String(parsed.data.reportText || '').trim();
+      const sdgs = Array.isArray(parsed.data.sdgs) ? parsed.data.sdgs : [];
+      const rotaryFocusAreas = Array.isArray(parsed.data.rotaryFocusAreas)
+        ? parsed.data.rotaryFocusAreas
+        : [];
+      if (!reportText || sdgs.length === 0) {
+        return jsonResponse(
+          { error: 'Please add a project name, description, or objectives first.' },
+          400
+        );
+      }
+      const mapped = await runGroqSdgAutoMapper({ reportText, sdgs, rotaryFocusAreas });
+      return jsonResponse(mapped, 200);
     }
 
     const { messages, snapshot, writingStyle = 'district_citation', allowTools = true } = parsed.data;

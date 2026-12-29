@@ -2,6 +2,9 @@ import type {
   ActivityLogEntry,
   CollaboratorPresence,
   LocalCursorPayload,
+  LockableSectionKey,
+  ReportCommentReply,
+  ReportCommentThread,
   ReportData,
   ReportSnapshotMeta,
   ReportSnapshotTrigger,
@@ -23,6 +26,42 @@ function cleanShortText(val: unknown, maxLen: number): string {
     .replace(/[\x00-\x1F\x7F]/g, ' ')
     .trim()
     .slice(0, maxLen);
+}
+
+function cleanCommentBody(val: unknown, maxLen = 1500): string {
+  return String(val ?? '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function cleanMentions(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    const cleaned = cleanShortText(item, 60);
+    if (cleaned && !out.includes(cleaned)) out.push(cleaned);
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
+function hydrateCommentRow(rec: Record<string, unknown>): ReportCommentThread {
+  return {
+    id: String(rec.id),
+    reportId: String(rec.report_id),
+    sectionKey: String(rec.section_key || 'cover') as LockableSectionKey,
+    fieldLabel: String(rec.field_label ?? ''),
+    authorName: String(rec.author_name ?? ''),
+    body: String(rec.body ?? ''),
+    mentions: Array.isArray(rec.mentions) ? rec.mentions.map(String) : [],
+    resolved: Boolean(rec.resolved),
+    resolvedBy: rec.resolved_by ? String(rec.resolved_by) : null,
+    resolvedAt: rec.resolved_at ? new Date(String(rec.resolved_at)).toISOString() : null,
+    replies: Array.isArray(rec.replies) ? (rec.replies as ReportCommentReply[]) : [],
+    createdAt: new Date(String(rec.created_at)).toISOString(),
+    updatedAt: new Date(String(rec.updated_at)).toISOString(),
+  };
 }
 
 /**
@@ -142,6 +181,25 @@ export async function GET(request: Request): Promise<Response> {
       return jsonResponse({ activity });
     }
 
+    if (resource === 'comments') {
+      const reportId = url.searchParams.get('reportId') || '';
+      if (!isValidResourceId(reportId)) {
+        return jsonResponse({ error: 'Invalid reportId.' }, 400);
+      }
+      const rows = await sql`
+        SELECT
+          id, report_id, section_key, field_label, author_name, body,
+          mentions, resolved, resolved_by, resolved_at, replies, created_at, updated_at
+        FROM report_comments
+        WHERE report_id = ${reportId}
+        ORDER BY resolved ASC, created_at DESC
+        LIMIT 200
+      `;
+      return jsonResponse({
+        comments: rows.map((r) => hydrateCommentRow(r as Record<string, unknown>)),
+      });
+    }
+
     return jsonResponse({ error: 'Unknown resource.' }, 400);
   } catch (err) {
     console.error('[GET /api/workspace/collab] error:', (err as Error).message);
@@ -184,6 +242,12 @@ export async function POST(request: Request): Promise<Response> {
       data?: ReportData;
       action?: ActivityLogEntry['action'];
       summary?: string;
+      commentId?: string;
+      sectionKey?: LockableSectionKey;
+      fieldLabel?: string;
+      body?: string;
+      mentions?: string[];
+      resolved?: boolean;
     }>(request, 2_500_000);
 
     if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status);
@@ -506,6 +570,139 @@ export async function POST(request: Request): Promise<Response> {
         `;
       }
       return jsonResponse({ ok: true }, 201);
+    }
+
+    if (op === 'create_comment') {
+      const reportId = body.reportId || '';
+      if (!isValidResourceId(reportId)) {
+        return jsonResponse({ error: 'Invalid reportId.' }, 400);
+      }
+      const commentBody = cleanCommentBody(body.body, 1500);
+      if (!commentBody) {
+        return jsonResponse({ error: 'Comment text is required.' }, 400);
+      }
+      const commentId =
+        body.commentId && isValidResourceId(body.commentId)
+          ? body.commentId
+          : `cmt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      const sectionKey = cleanShortText(body.sectionKey || 'cover', 32);
+      const fieldLabel = cleanShortText(body.fieldLabel || '', 80);
+      const mentions = cleanMentions(body.mentions);
+      const reportTitle = cleanShortText(body.reportTitle || '', 120);
+
+      const inserted = await sql`
+        INSERT INTO report_comments (
+          id, report_id, section_key, field_label, author_name, body, mentions,
+          resolved, replies, created_at, updated_at
+        )
+        VALUES (
+          ${commentId}, ${reportId}, ${sectionKey}, ${fieldLabel}, ${session.memberName},
+          ${commentBody}, ${JSON.stringify(mentions)}::jsonb, FALSE, '[]'::jsonb, NOW(), NOW()
+        )
+        RETURNING
+          id, report_id, section_key, field_label, author_name, body,
+          mentions, resolved, resolved_by, resolved_at, replies, created_at, updated_at
+      `;
+
+      await sql`
+        INSERT INTO workspace_activity (report_id, report_title, actor_name, action, summary)
+        VALUES (
+          ${reportId},
+          ${reportTitle},
+          ${session.memberName},
+          'comment_added',
+          ${`Commented on ${fieldLabel || sectionKey}: "${commentBody.slice(0, 90)}"`}
+        )
+      `;
+
+      return jsonResponse(
+        { comment: hydrateCommentRow(inserted[0] as Record<string, unknown>) },
+        201
+      );
+    }
+
+    if (op === 'reply_comment') {
+      const reportId = body.reportId || '';
+      const commentId = body.commentId || '';
+      if (!isValidResourceId(reportId) || !isValidResourceId(commentId)) {
+        return jsonResponse({ error: 'Invalid comment ID.' }, 400);
+      }
+      const replyBody = cleanCommentBody(body.body, 1500);
+      if (!replyBody) {
+        return jsonResponse({ error: 'Reply text is required.' }, 400);
+      }
+      const reply: ReportCommentReply = {
+        id: `rep_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        authorName: session.memberName,
+        body: replyBody,
+        mentions: cleanMentions(body.mentions),
+        createdAt: new Date().toISOString(),
+      };
+      const updated = await sql`
+        UPDATE report_comments
+        SET
+          replies = COALESCE(replies, '[]'::jsonb) || ${JSON.stringify([reply])}::jsonb,
+          updated_at = NOW()
+        WHERE id = ${commentId} AND report_id = ${reportId}
+        RETURNING
+          id, report_id, section_key, field_label, author_name, body,
+          mentions, resolved, resolved_by, resolved_at, replies, created_at, updated_at
+      `;
+      if (updated.length === 0) {
+        return jsonResponse({ error: 'Comment thread not found.' }, 404);
+      }
+      return jsonResponse({ comment: hydrateCommentRow(updated[0] as Record<string, unknown>) });
+    }
+
+    if (op === 'resolve_comment') {
+      const reportId = body.reportId || '';
+      const commentId = body.commentId || '';
+      if (!isValidResourceId(reportId) || !isValidResourceId(commentId)) {
+        return jsonResponse({ error: 'Invalid comment ID.' }, 400);
+      }
+      const resolved = Boolean(body.resolved);
+      const reportTitle = cleanShortText(body.reportTitle || '', 120);
+      const updated = await sql`
+        UPDATE report_comments
+        SET
+          resolved = ${resolved},
+          resolved_by = ${resolved ? session.memberName : null},
+          resolved_at = ${resolved ? new Date().toISOString() : null},
+          updated_at = NOW()
+        WHERE id = ${commentId} AND report_id = ${reportId}
+        RETURNING
+          id, report_id, section_key, field_label, author_name, body,
+          mentions, resolved, resolved_by, resolved_at, replies, created_at, updated_at
+      `;
+      if (updated.length === 0) {
+        return jsonResponse({ error: 'Comment thread not found.' }, 404);
+      }
+      if (resolved) {
+        await sql`
+          INSERT INTO workspace_activity (report_id, report_title, actor_name, action, summary)
+          VALUES (
+            ${reportId},
+            ${reportTitle},
+            ${session.memberName},
+            'comment_resolved',
+            'Resolved a review comment thread'
+          )
+        `;
+      }
+      return jsonResponse({ comment: hydrateCommentRow(updated[0] as Record<string, unknown>) });
+    }
+
+    if (op === 'delete_comment') {
+      const reportId = body.reportId || '';
+      const commentId = body.commentId || '';
+      if (!isValidResourceId(reportId) || !isValidResourceId(commentId)) {
+        return jsonResponse({ error: 'Invalid comment ID.' }, 400);
+      }
+      await sql`
+        DELETE FROM report_comments
+        WHERE id = ${commentId} AND report_id = ${reportId}
+      `;
+      return jsonResponse({ ok: true });
     }
 
     return jsonResponse({ error: 'Unknown collaboration operation.' }, 400);

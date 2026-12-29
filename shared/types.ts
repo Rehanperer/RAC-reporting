@@ -381,9 +381,56 @@ export interface ActivityLogEntry {
     | 'ai_updated'
     | 'share_link_created'
     | 'share_link_rotated'
-    | 'share_link_revoked';
+    | 'share_link_revoked'
+    | 'comment_added'
+    | 'comment_resolved';
   summary: string;
   createdAt: string;
+}
+
+export interface ReportCommentReply {
+  id: string;
+  authorName: string;
+  body: string;
+  mentions: string[];
+  createdAt: string;
+}
+
+export interface ReportCommentThread {
+  id: string;
+  reportId: string;
+  sectionKey: LockableSectionKey;
+  fieldLabel: string;
+  authorName: string;
+  body: string;
+  mentions: string[];
+  resolved: boolean;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  replies: ReportCommentReply[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SdgAutoMapSuggestion {
+  sdgNumber: number;
+  sdgLabel: string;
+  mainGoal: string;
+  subGoalValue: string;
+  reason: string;
+  confidence: 'high' | 'medium';
+}
+
+export interface RotaryFocusSuggestion {
+  value: string;
+  reason: string;
+}
+
+export interface SdgAutoMapResult {
+  sdgs: SdgAutoMapSuggestion[];
+  rotaryFocusAreas: RotaryFocusSuggestion[];
+  summaryNote: string;
+  source: 'groq' | 'heuristic';
 }
 
 export interface ShareLinkMeta {

@@ -2,18 +2,20 @@ import {
   createDefaultClubDirectory,
   type ActivityLogEntry,
   type ClubDirectory,
+  type ReportCommentThread,
   type ReportData,
   type ReportSnapshotRecord,
   type SavedTemplatePreset,
 } from '../../../shared/types';
 
 const DB_NAME = 'rotaract_project_reports_v1';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_REPORTS = 'reports';
 const STORE_TEMPLATES = 'templates';
 const STORE_META = 'meta';
 const STORE_SNAPSHOTS = 'snapshots';
 const STORE_ACTIVITY = 'activity';
+const STORE_COMMENTS = 'comments';
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -34,6 +36,9 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_ACTIVITY)) {
         db.createObjectStore(STORE_ACTIVITY, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORE_COMMENTS)) {
+        db.createObjectStore(STORE_COMMENTS, { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -169,4 +174,19 @@ export async function appendLocalActivity(entry: ActivityLogEntry): Promise<void
       await runTx(STORE_ACTIVITY, 'readwrite', (s) => s.delete(stale.id));
     }
   }
+}
+
+export async function listLocalComments(reportId: string): Promise<ReportCommentThread[]> {
+  const all = await runTx<ReportCommentThread[]>(STORE_COMMENTS, 'readonly', (s) => s.getAll());
+  return all
+    .filter((c) => c.reportId === reportId)
+    .sort((a, b) => Number(a.resolved) - Number(b.resolved) || (b.createdAt || '').localeCompare(a.createdAt || ''));
+}
+
+export async function saveLocalComment(comment: ReportCommentThread): Promise<void> {
+  await runTx(STORE_COMMENTS, 'readwrite', (s) => s.put(comment));
+}
+
+export async function deleteLocalComment(commentId: string): Promise<void> {
+  await runTx(STORE_COMMENTS, 'readwrite', (s) => s.delete(commentId));
 }

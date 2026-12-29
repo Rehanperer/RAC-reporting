@@ -21,6 +21,7 @@ import {
   Maximize2,
   Minimize2,
   PanelRight,
+  MessageSquare,
 } from 'lucide-react';
 import type { CollaboratorPresence, ReportData } from '../../../../shared/types';
 import { isFullReportLocked } from '../../../../shared/collab';
@@ -41,6 +42,11 @@ interface WorkspaceTabBarProps {
   collaborators?: CollaboratorPresence[];
   showCursors?: boolean;
   onToggleCursors?: () => void;
+  followingSessionId?: string | null;
+  onToggleFollow?: (sessionId: string) => void;
+  openCommentCount?: number;
+  commentsOpen?: boolean;
+  onToggleComments?: () => void;
   hasSplitActive: boolean;
   hasScratchpadOpen: boolean;
   hasRightDock: boolean;
@@ -72,6 +78,11 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
   collaborators = [],
   showCursors = true,
   onToggleCursors,
+  followingSessionId = null,
+  onToggleFollow,
+  openCommentCount = 0,
+  commentsOpen = false,
+  onToggleComments,
   hasSplitActive,
   hasScratchpadOpen,
   hasRightDock,
@@ -291,7 +302,22 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
           align="right"
           showCursors={showCursors}
           onToggleCursors={onToggleCursors}
+          followingSessionId={followingSessionId}
+          onToggleFollow={onToggleFollow}
         />
+
+        {onToggleComments && (
+          <button
+            type="button"
+            className={`mt-chip-btn${commentsOpen ? ' active' : ''}`}
+            onClick={onToggleComments}
+            title="Review Comments & @Mentions"
+          >
+            <MessageSquare size={12.5} />
+            <span>Comments</span>
+            {openCommentCount > 0 && <span className="mt-count-dot">{openCommentCount}</span>}
+          </button>
+        )}
 
         <button
           type="button"

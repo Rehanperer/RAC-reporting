@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshCw, Users, AlertTriangle, MousePointer2 } from 'lucide-react';
+import { RefreshCw, Users, AlertTriangle, MousePointer2, Eye } from 'lucide-react';
 import type { CollaboratorPresence, LockableSectionKey } from '../../../../shared/types';
 import { LOCKABLE_SECTION_LABELS } from '../../../../shared/collab';
 import { colorForCollaborator } from './LiveCursorsOverlay';
@@ -19,7 +19,16 @@ export const TopbarPresenceAvatars: React.FC<{
   align?: 'left' | 'right';
   showCursors?: boolean;
   onToggleCursors?: () => void;
-}> = ({ collaborators, align = 'right', showCursors = true, onToggleCursors }) => {
+  followingSessionId?: string | null;
+  onToggleFollow?: (sessionId: string) => void;
+}> = ({
+  collaborators,
+  align = 'right',
+  showCursors = true,
+  onToggleCursors,
+  followingSessionId = null,
+  onToggleFollow,
+}) => {
   const [open, setOpen] = useState(false);
   const others = collaborators.filter((c) => !c.isSelf);
 
@@ -39,9 +48,13 @@ export const TopbarPresenceAvatars: React.FC<{
     <div style={{ position: 'relative' }} onClick={(e) => e.stopPropagation()}>
       <button
         type="button"
-        className="presence-topbar-pill"
+        className={`presence-topbar-pill${followingSessionId ? ' following' : ''}`}
         onClick={() => setOpen((v) => !v)}
-        title={`${others.length} teammate${others.length === 1 ? '' : 's'} viewing this report right now`}
+        title={
+          followingSessionId
+            ? 'Following teammate spotlight — click to manage'
+            : `${others.length} teammate${others.length === 1 ? '' : 's'} viewing this report right now`
+        }
       >
         <div className="presence-avatar-stack">
           {visible.map((c) => (
@@ -73,25 +86,43 @@ export const TopbarPresenceAvatars: React.FC<{
               Live cursors &amp; section sync active
             </div>
           </div>
-          {others.map((c) => (
-            <div key={c.sessionId} className="presence-member-row">
-              <span
-                className="presence-avatar"
-                style={{ background: colorForCollaborator(c.memberName), marginLeft: 0 }}
-              >
-                {initialsFor(c.memberName)}
-              </span>
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ fontSize: 12.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {c.memberName}
+          {others.map((c) => {
+            const isFollowing = followingSessionId === c.sessionId;
+            return (
+              <div key={c.sessionId} className={`presence-member-row${isFollowing ? ' following' : ''}`}>
+                <span
+                  className="presence-avatar"
+                  style={{ background: colorForCollaborator(c.memberName), marginLeft: 0 }}
+                >
+                  {initialsFor(c.memberName)}
+                </span>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {c.memberName}
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                    Editing: <strong>{sectionLabel(c.activeSection)}</strong>
+                  </div>
                 </div>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                  Editing: <strong>{sectionLabel(c.activeSection)}</strong>
-                </div>
+                {onToggleFollow ? (
+                  <button
+                    type="button"
+                    className={`presence-follow-btn${isFollowing ? ' active' : ''}`}
+                    onClick={() => {
+                      onToggleFollow(c.sessionId);
+                      setOpen(false);
+                    }}
+                    title={isFollowing ? 'Stop following this teammate' : `Follow ${c.memberName}'s active section`}
+                  >
+                    <Eye size={11.5} />
+                    <span>{isFollowing ? 'Following' : 'Follow'}</span>
+                  </button>
+                ) : (
+                  <span className="presence-live-dot" />
+                )}
               </div>
-              <span className="presence-live-dot" />
-            </div>
-          ))}
+            );
+          })}
           {onToggleCursors && (
             <>
               <div className="menu-divider" />

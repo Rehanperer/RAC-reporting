@@ -193,6 +193,29 @@ export function ensureSchema(): Promise<void> {
         CREATE INDEX IF NOT EXISTS idx_share_attempts_ip_time
         ON share_access_attempts (ip_hash, created_at DESC)
       `;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS report_comments (
+          id TEXT PRIMARY KEY,
+          report_id TEXT NOT NULL,
+          section_key TEXT NOT NULL,
+          field_label TEXT NOT NULL DEFAULT '',
+          author_name TEXT NOT NULL,
+          body TEXT NOT NULL,
+          mentions JSONB NOT NULL DEFAULT '[]'::jsonb,
+          resolved BOOLEAN NOT NULL DEFAULT FALSE,
+          resolved_by TEXT,
+          resolved_at TIMESTAMPTZ,
+          replies JSONB NOT NULL DEFAULT '[]'::jsonb,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
+
+      await sql`
+        CREATE INDEX IF NOT EXISTS idx_report_comments_report_time
+        ON report_comments (report_id, created_at DESC)
+      `;
     })().catch((err) => {
       _schemaReady = null;
       throw err;

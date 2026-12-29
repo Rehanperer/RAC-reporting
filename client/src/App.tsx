@@ -67,6 +67,7 @@ import {
   type DesignPageKey,
   type LocalCursorPayload,
   type LockableSectionKey,
+  type ReportCommentThread,
   type ReportData,
   type ReportSnapshotRecord,
   type SavedTemplatePreset,
@@ -83,6 +84,7 @@ import {
   getActiveSectionLock,
   isFullReportLocked,
 } from '../../shared/collab';
+import { threeWayMergeReports } from '../../shared/autoMerge';
 import {
   BULK_TABLE_META,
   type BulkImportPreviewResult,
@@ -122,6 +124,7 @@ import { exportDocxFile, fetchTemplateMetadata } from './api/client';
 import {
   cloudDeleteReport,
   cloudDeleteTemplate,
+  cloudGetReport,
   cloudListReports,
   cloudListTemplates,
   cloudLoadDirectory,
@@ -135,14 +138,19 @@ import {
   type SessionInfo,
 } from './api/cloud';
 import {
+  createReportComment,
   createReportSnapshot,
   getPresenceTabId,
+  listReportComments,
   recordWorkspaceActivity,
+  removeReportComment,
+  replyReportComment,
+  resolveReportComment,
   sendPresenceHeartbeat,
   sendPresenceLeave,
 } from './api/collab';
 import { SectionPresenceBanner } from './components/collab/PresencePill';
-import { computeAnchoredCursor, LiveCursorsOverlay } from './components/collab/LiveCursorsOverlay';
+import { colorForCollaborator, computeAnchoredCursor, LiveCursorsOverlay } from './components/collab/LiveCursorsOverlay';
 import {
   extractShareTokenFromUrl,
   resolveShareToken,
@@ -188,6 +196,11 @@ const ShareLinkModal = lazy(() =>
 );
 const SharedReportView = lazy(() =>
   import('./components/share/SharedReportView').then((m) => ({ default: m.SharedReportView }))
+);
+const SectionCommentsDrawer = lazy(() =>
+  import('./components/collab/SectionCommentsDrawer').then((m) => ({
+    default: m.SectionCommentsDrawer,
+  }))
 );
 
 const PhotoSection = lazy(() =>
@@ -431,6 +444,11 @@ export const App: React.FC = () => {
     tab: 'history' | 'activity';
   }>({ open: false, tab: 'history' });
   const [collaborators, setCollaborators] = useState<CollaboratorPresence[]>([]);
+  const [followingSessionId, setFollowingSessionId] = useState<string | null>(null);
+  const [comments, setComments] = useState<ReportCommentThread[]>([]);
+  const [showCommentsDrawer, setShowCommentsDrawer] = useState(false);
+  const lastSyncedReportMapRef = useRef<Map<string, ReportData>>(new Map());
+  const autoMergingRef = useRef<boolean>(false);
   const [showLiveCursors, setShowLiveCursors] = useState<boolean>(() => {
     try {
       return localStorage.getItem('rac_live_cursors_v1') !== '0';
@@ -597,6 +615,9 @@ export const App: React.FC = () => {
           setDirectory(syncedDir);
 
           await saveReportsBatch(loadedReports);
+          for (const lr of loadedReports) {
+            lastSyncedReportMapRef.current.set(lr.id, structuredClone(lr));
+          }
 
           setReports(loadedReports);
           setSyncConflict(null);
@@ -675,6 +696,7 @@ export const App: React.FC = () => {
             force,
           });
           await saveReport(saved);
+          lastSyncedReportMapRef.current.set(saved.id, structuredClone(saved));
           setSyncConflict(null);
           setRemoteUpdate(null);
 
@@ -706,9 +728,41 @@ export const App: React.FC = () => {
         } catch (err) {
           const maybeConflict = err as SaveReportConflictError;
           if (maybeConflict.conflict && maybeConflict.latestReport) {
-            setSyncConflict({ latestReport: maybeConflict.latestReport });
+            const remote = maybeConflict.latestReport;
+            const base = lastSyncedReportMapRef.current.get(stamped.id);
+            if (base && !force) {
+              const mergeRes = threeWayMergeReports(base, stamped, remote);
+              if (mergeRes.conflicts.length === 0) {
+                try {
+                  const preparedMerged = await liftInlineImagesToBlob(mergeRes.merged);
+                  const savedMerged = await cloudSaveReport(preparedMerged, {
+                    expectedVersion: remote.version,
+                  });
+                  await saveReport(savedMerged);
+                  lastSyncedReportMapRef.current.set(savedMerged.id, structuredClone(savedMerged));
+                  setSyncConflict(null);
+                  setRemoteUpdate(null);
+                  setActiveReport((cur) => (cur && cur.id === savedMerged.id ? savedMerged : cur));
+                  setReports((prev) =>
+                    prev
+                      .map((r) => (r.id === savedMerged.id ? savedMerged : r))
+                      .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+                  );
+                  setSaveState('saved');
+                  if (mergeRes.remoteAppliedFields.length > 0) {
+                    notify(
+                      `Auto-merged ${mergeRes.remoteAppliedFields.slice(0, 2).join(', ')} from ${remote.updatedBy || 'teammate'}.`
+                    );
+                  }
+                  return;
+                } catch {
+                  // Fall through to manual conflict UI if second race occurred
+                }
+              }
+            }
+            setSyncConflict({ latestReport: remote });
             setSaveState('error');
-            notify(`Conflict: updated by ${maybeConflict.latestReport.updatedBy || 'a teammate'}.`);
+            notify(`Conflict: updated by ${remote.updatedBy || 'a teammate'}.`);
             return;
           }
           if ((err as Error).message === 'SESSION_EXPIRED') {
@@ -1042,9 +1096,50 @@ export const App: React.FC = () => {
         if (cancelled || !res) return;
         serverPeers = (res.collaborators || []).filter((c) => !c.isSelf);
         mergeAndPublish();
-        const curVer = activeReportRef.current?.version ?? 0;
-        if (res.latestVersion && curVer > 0 && res.latestVersion > curVer) {
-          setRemoteUpdate({ version: res.latestVersion, updatedBy: res.latestUpdatedBy });
+        const curReport = activeReportRef.current;
+        const curVer = curReport?.version ?? 0;
+        if (res.latestVersion && curVer > 0 && res.latestVersion > curVer && curReport) {
+          // Live Field-Level Auto-Merge (#7): silently merge non-overlapping teammate edits in real time!
+          if (!autoMergingRef.current) {
+            autoMergingRef.current = true;
+            void cloudGetReport(activeReportIdForPresence)
+              .then(async (remote) => {
+                if (cancelled || !remote) return;
+                const latestLocal = activeReportRef.current;
+                if (!latestLocal || latestLocal.id !== remote.id) return;
+                const base = lastSyncedReportMapRef.current.get(remote.id) ?? latestLocal;
+                const mergeRes = threeWayMergeReports(base, latestLocal, remote);
+                if (mergeRes.conflicts.length === 0) {
+                  lastSyncedReportMapRef.current.set(remote.id, structuredClone(remote));
+                  await saveReport(mergeRes.merged);
+                  setActiveReport((cur) => (cur && cur.id === remote.id ? mergeRes.merged : cur));
+                  setReports((prev) =>
+                    prev
+                      .map((r) => (r.id === remote.id ? mergeRes.merged : r))
+                      .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+                  );
+                  setRemoteUpdate(null);
+                  setSyncConflict(null);
+                  if (mergeRes.remoteAppliedFields.length > 0) {
+                    const summary = mergeRes.remoteAppliedFields.slice(0, 2).join(', ');
+                    notify(`Live synced ${summary} from ${remote.updatedBy || 'teammate'}.`);
+                  }
+                  if (mergeRes.localKeptFields.length > 0) {
+                    void persistReport(mergeRes.merged);
+                  }
+                } else {
+                  setRemoteUpdate({ version: res.latestVersion!, updatedBy: res.latestUpdatedBy });
+                }
+              })
+              .catch(() => {
+                if (!cancelled) {
+                  setRemoteUpdate({ version: res.latestVersion!, updatedBy: res.latestUpdatedBy });
+                }
+              })
+              .finally(() => {
+                autoMergingRef.current = false;
+              });
+          }
         } else {
           setRemoteUpdate(null);
         }
@@ -1095,7 +1190,89 @@ export const App: React.FC = () => {
       window.removeEventListener('pagehide', onUnload);
       window.removeEventListener('beforeunload', onUnload);
     };
-  }, [isCloudMode, activeReportIdForPresence, presenceSection]);
+  }, [isCloudMode, activeReportIdForPresence, presenceSection, notify, persistReport]);
+
+  // #9 Live "Follow Teammate" Spotlight (Figma-style): mirror followed teammate's section/mode in real time
+  const followedTeammate = useMemo(
+    () => (followingSessionId ? collaborators.find((c) => c.sessionId === followingSessionId) ?? null : null),
+    [collaborators, followingSessionId]
+  );
+
+  useEffect(() => {
+    if (!followingSessionId) return;
+    if (!followedTeammate) {
+      setFollowingSessionId(null);
+      notify('Stopped following (teammate left this report).');
+      return;
+    }
+    const targetSec = followedTeammate.activeSection;
+    if (targetSec === 'design') {
+      if (appMode !== 'design') {
+        setFocusMode(false);
+        setAppMode('design');
+      }
+    } else if (SECTIONS.some((s) => s.id === targetSec)) {
+      if (appMode !== 'data') setAppMode('data');
+      if (activeSection !== targetSec) {
+        selectSection(targetSec as SectionId);
+      }
+    }
+  }, [followingSessionId, followedTeammate, appMode, activeSection, selectSection, notify]);
+
+  const handleToggleFollow = useCallback(
+    (sessionId: string) => {
+      setFollowingSessionId((cur) => {
+        if (cur === sessionId) {
+          notify('Stopped following teammate.');
+          return null;
+        }
+        const peer = collaborators.find((c) => c.sessionId === sessionId);
+        if (peer) notify(`Following ${peer.memberName}'s view.`);
+        return sessionId;
+      });
+    },
+    [collaborators, notify]
+  );
+
+  // #6 Inline Review Comments & @Mentions loader + gentle live refresh
+  useEffect(() => {
+    const repId = activeReport?.id;
+    if (!repId || !session?.authenticated) {
+      setComments([]);
+      return;
+    }
+    let cancelled = false;
+    const refreshComments = () => {
+      void listReportComments(repId)
+        .then((list) => {
+          if (!cancelled) setComments(list);
+        })
+        .catch(() => {});
+    };
+    refreshComments();
+    if (!isCloudMode) {
+      return () => {
+        cancelled = true;
+      };
+    }
+    const interval = window.setInterval(
+      () => {
+        if (!document.hidden && (showCommentsDrawer || collaborators.length > 0)) {
+          refreshComments();
+        }
+      },
+      showCommentsDrawer ? 8000 : 18000
+    );
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [activeReport?.id, session?.authenticated, isCloudMode, showCommentsDrawer, collaborators.length]);
+
+  const openCommentCount = useMemo(
+    () => comments.filter((c) => !c.resolved).length,
+    [comments]
+  );
 
   // Section & Full-Report Locking Handlers (Treasurer / Secretary Controls)
   const handleLockSection = useCallback(
@@ -3388,6 +3565,11 @@ export const App: React.FC = () => {
           collaborators={collaborators}
           showCursors={showLiveCursors}
           onToggleCursors={handleToggleLiveCursors}
+          followingSessionId={followingSessionId}
+          onToggleFollow={handleToggleFollow}
+          openCommentCount={openCommentCount}
+          commentsOpen={showCommentsDrawer}
+          onToggleComments={() => setShowCommentsDrawer((v) => !v)}
           hasSplitActive={hasSplitActive}
           hasScratchpadOpen={hasScratchpadOpen}
           hasRightDock={Boolean(mt.state.rightDock)}
@@ -4328,6 +4510,91 @@ export const App: React.FC = () => {
             reportTitle={activeReport.projectName || activeReport.title || 'Untitled Report'}
             isCloudMode={isCloudMode}
             onNotify={notify}
+          />
+        </Suspense>
+      )}
+
+      {/* #9 FIGMA-STYLE FOLLOW TEAMMATE SPOTLIGHT BAR */}
+      {followedTeammate && (
+        <div
+          className="follow-spotlight-bar"
+          style={{ borderColor: colorForCollaborator(followedTeammate.memberName) }}
+        >
+          <span
+            className="follow-spotlight-dot"
+            style={{ background: colorForCollaborator(followedTeammate.memberName) }}
+          />
+          <span>
+            Following <strong>{followedTeammate.memberName}</strong> ·{' '}
+            {LOCKABLE_SECTION_LABELS[followedTeammate.activeSection as LockableSectionKey] ||
+              followedTeammate.activeSection}
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setFollowingSessionId(null)}
+          >
+            Stop Following
+          </button>
+        </div>
+      )}
+
+      {/* #6 INLINE REVIEW COMMENTS & @MENTIONS DRAWER */}
+      {showCommentsDrawer && (
+        <Suspense fallback={null}>
+          <SectionCommentsDrawer
+            open={showCommentsDrawer}
+            onClose={() => setShowCommentsDrawer(false)}
+            activeSection={presenceSection as LockableSectionKey}
+            comments={comments}
+            directory={directory}
+            collaborators={collaborators}
+            actorName={actorName}
+            onCreateComment={async ({ sectionKey, fieldLabel, body }) => {
+              const created = await createReportComment({
+                reportId: activeReport.id,
+                reportTitle: activeReport.projectName || activeReport.title || 'Untitled Report',
+                sectionKey,
+                fieldLabel,
+                authorName: actorName,
+                body,
+              });
+              setComments((prev) => [created, ...prev]);
+              notify('Posted review comment.');
+            }}
+            onReplyComment={async (thread, body) => {
+              const updated = await replyReportComment({
+                reportId: activeReport.id,
+                comment: thread,
+                authorName: actorName,
+                body,
+              });
+              setComments((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+            }}
+            onResolveComment={async (thread, resolved) => {
+              const updated = await resolveReportComment({
+                reportId: activeReport.id,
+                reportTitle: activeReport.projectName || activeReport.title || 'Untitled Report',
+                comment: thread,
+                actorName,
+                resolved,
+              });
+              setComments((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+              notify(resolved ? 'Marked comment resolved.' : 'Reopened comment thread.');
+            }}
+            onDeleteComment={async (commentId) => {
+              await removeReportComment(activeReport.id, commentId);
+              setComments((prev) => prev.filter((c) => c.id !== commentId));
+              notify('Deleted comment thread.');
+            }}
+            onJumpToSection={(secKey) => {
+              if (secKey === 'design') {
+                setAppMode('design');
+              } else {
+                setAppMode('data');
+                selectSection(secKey as SectionId);
+              }
+            }}
           />
         </Suspense>
       )}

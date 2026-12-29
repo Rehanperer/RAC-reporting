@@ -6,6 +6,12 @@ import {
   type AiWorkspaceSnapshot,
   type WritingStyleId,
 } from '../../shared/aiTypes.js';
+import type { DropdownOption, SdgAutoMapResult, SdgAutoMapSuggestion, SdgMetadata } from '../../shared/types.js';
+import {
+  heuristicAutoMapSdgsAndRotary,
+  matchOfficialRotaryOption,
+  matchOfficialSdgOption,
+} from '../../shared/sdgMapper.js';
 
 const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
 // Ordered from highest quality (120B flagship) to fast high-context fallbacks available on Groq
@@ -218,4 +224,109 @@ export async function runGroqAssistant(req: GroqAssistantRequest): Promise<GroqA
           }
         : undefined,
   };
+}
+
+export async function runGroqSdgAutoMapper(params: {
+  reportText: string;
+  sdgs: SdgMetadata[];
+  rotaryFocusAreas: DropdownOption[];
+}): Promise<SdgAutoMapResult> {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey || !params.reportText.trim()) {
+    return heuristicAutoMapSdgsAndRotary(params.reportText, params.sdgs, params.rotaryFocusAreas);
+  }
+
+  const sdgCatalog = params.sdgs
+    .map((s) => `SDG ${s.number} (${s.mainGoal}): ${s.options.map((o) => o.value).join(' | ')}`)
+    .join('\n');
+  const rotaryCatalog = params.rotaryFocusAreas.map((r) => r.value).join(' | ');
+
+  const systemPrompt = [
+    'You are an expert Rotaract District 3220 & Rotary International reporting advisor.',
+    'Analyze the project details and select ONLY the most genuinely relevant UN SDG sub-goals (typically 2 to 5, never pad weak matches) and top 1 to 3 Rotary Focus Areas.',
+    'CRITICAL: You MUST choose exact verbatim strings from the Official Catalog provided below.',
+    'Return ONLY valid JSON with this exact shape:',
+    '{"sdgs":[{"sdgNumber":13,"subGoalValue":"exact catalog option","reason":"1 concise sentence explaining why this project meets it","confidence":"high"}],"rotaryFocusAreas":[{"value":"exact rotary option","reason":"1 concise sentence"}],"summaryNote":"1 short summary sentence"}',
+  ].join('\n');
+
+  const userPrompt = `PROJECT DETAILS:\n${params.reportText.slice(0, 5000)}\n\nOFFICIAL SDG CATALOG:\n${sdgCatalog}\n\nOFFICIAL ROTARY FOCUS AREAS:\n${rotaryCatalog}`;
+
+  for (const model of MODEL_CASCADE) {
+    try {
+      const resp = await fetch(GROQ_CHAT_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.2,
+          max_tokens: 1200,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+        }),
+      });
+      if (!resp.ok) continue;
+      const data = (await resp.json()) as GroqApiResponse;
+      const raw = stripReasoningTags(data.choices?.[0]?.message?.content || '');
+      const jsonMatch = raw.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) continue;
+
+      const parsed = JSON.parse(jsonMatch[0]) as {
+        sdgs?: Array<{ sdgNumber?: number; subGoalValue?: string; reason?: string; confidence?: string }>;
+        rotaryFocusAreas?: Array<{ value?: string; reason?: string }>;
+        summaryNote?: string;
+      };
+
+      const mappedSdgs: SdgAutoMapSuggestion[] = [];
+      const seenSdg = new Set<number>();
+      for (const item of parsed.sdgs ?? []) {
+        const num = Number(item.sdgNumber);
+        if (!Number.isInteger(num) || num < 1 || num > 17 || seenSdg.has(num)) continue;
+        const matched = matchOfficialSdgOption(params.sdgs, num, String(item.subGoalValue || ''));
+        if (!matched) continue;
+        seenSdg.add(num);
+        mappedSdgs.push({
+          sdgNumber: matched.sdg.number,
+          sdgLabel: matched.sdg.label,
+          mainGoal: matched.sdg.mainGoal,
+          subGoalValue: matched.option.value,
+          reason: String(item.reason || 'Directly aligns with project activities and impact.').slice(0, 220),
+          confidence: item.confidence === 'medium' ? 'medium' : 'high',
+        });
+      }
+
+      const mappedRotary: Array<{ value: string; reason: string }> = [];
+      const seenRotary = new Set<string>();
+      for (const item of parsed.rotaryFocusAreas ?? []) {
+        const matched = matchOfficialRotaryOption(params.rotaryFocusAreas, String(item.value || ''));
+        if (!matched || seenRotary.has(matched.value)) continue;
+        seenRotary.add(matched.value);
+        mappedRotary.push({
+          value: matched.value,
+          reason: String(item.reason || 'Aligns with Rotary International focus area.').slice(0, 220),
+        });
+        if (mappedRotary.length >= 3) break;
+      }
+
+      if (mappedSdgs.length > 0 || mappedRotary.length > 0) {
+        return {
+          sdgs: mappedSdgs,
+          rotaryFocusAreas: mappedRotary,
+          summaryNote:
+            String(parsed.summaryNote || '').trim() ||
+            `Matched ${mappedSdgs.length} UN SDG sub-goal(s) and ${mappedRotary.length} Rotary Focus Area(s).`,
+          source: 'groq',
+        };
+      }
+    } catch {
+      // Try next model or heuristic fallback
+    }
+  }
+
+  return heuristicAutoMapSdgsAndRotary(params.reportText, params.sdgs, params.rotaryFocusAreas);
 }

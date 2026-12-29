@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Trash2, RotateCcw, Users, AlertTriangle, Search, FileSpreadsheet } from 'lucide-react';
+import { Plus, Trash2, RotateCcw, Users, AlertTriangle, Search, FileSpreadsheet, Sparkles, Check, X } from 'lucide-react';
 import {
   computeReportTotals,
   parseNumericValue,
@@ -8,11 +8,13 @@ import {
   type CurrencyCode,
   type LockableSectionKey,
   type ReportData,
+  type SdgAutoMapResult,
   type SectionLockEntry,
   type TemplateMetadata,
 } from '../../../../shared/types';
 import { countWords, detectPrPlatform } from '../../../../shared/audit';
-import { hasRichContent } from '../../../../shared/richText';
+import { hasRichContent, richTextToPlainText } from '../../../../shared/richText';
+import { heuristicAutoMapSdgsAndRotary } from '../../../../shared/sdgMapper';
 import type { BulkTableTarget } from '../../../../shared/bulkImport';
 import { RichTextEditor } from '../ui/RichTextEditor';
 import { LockControlsBar } from '../collab/LockControlsBar';
@@ -81,6 +83,120 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
 }) => {
   const [sdgQuery, setSdgQuery] = useState('');
   const [sdgSelectedOnly, setSdgSelectedOnly] = useState(false);
+  const [autoMapLoading, setAutoMapLoading] = useState(false);
+  const [autoMapResult, setAutoMapResult] = useState<SdgAutoMapResult | null>(null);
+  const [autoMapError, setAutoMapError] = useState<string | null>(null);
+  const [checkedSdgs, setCheckedSdgs] = useState<Record<number, boolean>>({});
+  const [checkedRotary, setCheckedRotary] = useState<Record<string, boolean>>({});
+
+  const runSdgAndRotaryAutoMap = async () => {
+    if (!metadata || autoMapLoading || isLocked) return;
+    const combinedText = [
+      report.projectName,
+      report.projectType,
+      report.avenue,
+      report.secondaryAvenue,
+      richTextToPlainText(report.projectDescription),
+      richTextToPlainText(report.focusArea1),
+      richTextToPlainText(report.focusArea2),
+      richTextToPlainText(report.focusArea3),
+      richTextToPlainText(report.overallGoalsAndTakeaways),
+      richTextToPlainText(report.objective1),
+      richTextToPlainText(report.objective2),
+      richTextToPlainText(report.objective3),
+      richTextToPlainText(report.howObjective1Met),
+      richTextToPlainText(report.howObjective2Met),
+      richTextToPlainText(report.howObjective3Met),
+      richTextToPlainText(report.shortTermOutcomes),
+      richTextToPlainText(report.longTermOutcomes),
+      (report.beneficiaries ?? []).join(', '),
+    ]
+      .filter((s) => s && s.trim())
+      .join('\n');
+
+    if (combinedText.trim().length < 12) {
+      setAutoMapError('Add a Project Name, Description, or Objectives first so the mapper has context to analyze.');
+      return;
+    }
+
+    setAutoMapLoading(true);
+    setAutoMapError(null);
+
+    try {
+      let result: SdgAutoMapResult | null = null;
+      try {
+        const res = await fetch('/api/ai/chat', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'RAC-Studio',
+          },
+          body: JSON.stringify({
+            mode: 'auto_map_sdgs',
+            reportText: combinedText,
+            sdgs: metadata.sdgs,
+            rotaryFocusAreas: metadata.rotaryFocusAreas,
+          }),
+        });
+        if (res.ok) {
+          const ct = res.headers.get('content-type') || '';
+          if (ct.includes('application/json')) {
+            result = (await res.json()) as SdgAutoMapResult;
+          }
+        }
+      } catch {
+        // Offline / local fallback below
+      }
+
+      if (!result) {
+        result = heuristicAutoMapSdgsAndRotary(
+          combinedText,
+          metadata.sdgs,
+          metadata.rotaryFocusAreas
+        );
+      }
+
+      setAutoMapResult(result);
+      const nextSdgChecks: Record<number, boolean> = {};
+      for (const s of result.sdgs) nextSdgChecks[s.sdgNumber] = true;
+      setCheckedSdgs(nextSdgChecks);
+      const nextRotaryChecks: Record<string, boolean> = {};
+      for (const r of result.rotaryFocusAreas) nextRotaryChecks[r.value] = true;
+      setCheckedRotary(nextRotaryChecks);
+    } catch (err) {
+      setAutoMapError((err as Error).message || 'Could not auto-map SDGs right now.');
+    } finally {
+      setAutoMapLoading(false);
+    }
+  };
+
+  const applyAutoMappedSelections = () => {
+    if (!autoMapResult || isLocked) return;
+    const chosenSdgs = autoMapResult.sdgs.filter((s) => checkedSdgs[s.sdgNumber]);
+    const chosenRotary = autoMapResult.rotaryFocusAreas
+      .filter((r) => checkedRotary[r.value])
+      .slice(0, 3);
+
+    onChange((prev) => {
+      const nextSdgs = { ...prev.sdgSelections };
+      for (const s of chosenSdgs) {
+        nextSdgs[s.sdgNumber] = s.subGoalValue;
+      }
+      const nextRotary: [string, string, string] = [...prev.rotaryFocusAreas] as [string, string, string];
+      if (chosenRotary.length > 0) {
+        for (let i = 0; i < 3; i++) {
+          nextRotary[i] = chosenRotary[i]?.value || '';
+        }
+      }
+      return {
+        ...prev,
+        sdgSelections: nextSdgs,
+        rotaryFocusAreas: nextRotary,
+      };
+    });
+    setAutoMapResult(null);
+  };
 
   const needsTotals =
     section === 'sec02' || section === 'sec03' || section === 'sec04' || section === 'summary';
@@ -502,10 +618,120 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
                 Sustainable Development Goals <span className="req-star">*</span>
               </h2>
               <p className="card-subtitle">
-                {totals.sdgsMetCount} of 17 selected. Use search below or ask the AI Copilot to auto-pick exact UN SDG sub-goals.
+                {totals.sdgsMetCount} of 17 selected. Search below or auto-map exact UN SDG sub-goals &amp; Rotary Focus Areas with justifications.
               </p>
             </div>
+            <button
+              type="button"
+              className="btn btn-sm btn-ai-copilot"
+              disabled={autoMapLoading || isLocked || !metadata}
+              onClick={() => void runSdgAndRotaryAutoMap()}
+              title="Analyze your project description & objectives to recommend exact official SDG sub-goals & Rotary Focus Areas"
+            >
+              <Sparkles size={13.5} className={autoMapLoading ? 'anim-spin' : ''} />
+              <span>{autoMapLoading ? 'Analyzing...' : 'Auto-Map SDGs & Rotary'}</span>
+            </button>
           </div>
+          {autoMapError && (
+            <div className="sdg-automap-error">
+              <AlertTriangle size={13.5} />
+              <span>{autoMapError}</span>
+            </div>
+          )}
+          {autoMapResult && (
+            <div className="sdg-automap-panel">
+              <div className="sdg-automap-head">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                  <Sparkles size={14} style={{ color: '#8b5cf6' }} />
+                  <strong>
+                    Recommended UN SDGs &amp; Rotary Focus Areas
+                  </strong>
+                  <span className="sdg-automap-badge">
+                    {autoMapResult.source === 'groq' ? 'Groq AI' : 'Smart Match'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="pane-icon-btn"
+                  onClick={() => setAutoMapResult(null)}
+                  title="Dismiss recommendations"
+                >
+                  <X size={13.5} />
+                </button>
+              </div>
+              <p className="sdg-automap-summary">{autoMapResult.summaryNote}</p>
+
+              {autoMapResult.sdgs.length > 0 && (
+                <div className="sdg-automap-list">
+                  <div className="sdg-automap-sublabel">UN Sustainable Development Goals</div>
+                  {autoMapResult.sdgs.map((s) => (
+                    <label key={s.sdgNumber} className="sdg-automap-item">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(checkedSdgs[s.sdgNumber])}
+                        onChange={(e) =>
+                          setCheckedSdgs((prev) => ({ ...prev, [s.sdgNumber]: e.target.checked }))
+                        }
+                      />
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div className="sdg-automap-item-title">
+                          <strong>{s.sdgLabel}: {s.mainGoal}</strong>
+                          <span className={`sdg-conf-pill ${s.confidence}`}>{s.confidence}</span>
+                        </div>
+                        <div className="sdg-automap-subgoal">{s.subGoalValue}</div>
+                        <div className="sdg-automap-reason">{s.reason}</div>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+              )}
+
+              {autoMapResult.rotaryFocusAreas.length > 0 && (
+                <div className="sdg-automap-list" style={{ marginTop: 10 }}>
+                  <div className="sdg-automap-sublabel">Rotary Areas of Focus (Top {autoMapResult.rotaryFocusAreas.length})</div>
+                  {autoMapResult.rotaryFocusAreas.map((r) => (
+                    <label key={r.value} className="sdg-automap-item">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(checkedRotary[r.value])}
+                        onChange={(e) =>
+                          setCheckedRotary((prev) => ({ ...prev, [r.value]: e.target.checked }))
+                        }
+                      />
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div className="sdg-automap-item-title">
+                          <strong>{r.value}</strong>
+                        </div>
+                        <div className="sdg-automap-reason">{r.reason}</div>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+              )}
+
+              <div className="sdg-automap-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={applyAutoMappedSelections}
+                  disabled={
+                    Object.values(checkedSdgs).every((v) => !v) &&
+                    Object.values(checkedRotary).every((v) => !v)
+                  }
+                >
+                  <Check size={13.5} />
+                  <span>Apply Selected to Section 02</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setAutoMapResult(null)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
           <div className="sdg-filter-bar">
             <div className="sdg-search-wrap">
               <Search size={14} className="sdg-search-icon" />

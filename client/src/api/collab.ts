@@ -2,6 +2,9 @@ import type {
   ActivityLogEntry,
   CollaboratorPresence,
   LocalCursorPayload,
+  LockableSectionKey,
+  ReportCommentReply,
+  ReportCommentThread,
   ReportData,
   ReportSnapshotMeta,
   ReportSnapshotRecord,
@@ -9,10 +12,13 @@ import type {
 } from '../../../shared/types';
 import {
   appendLocalActivity,
+  deleteLocalComment,
   deleteLocalSnapshot,
   getLocalSnapshot,
   listLocalActivity,
+  listLocalComments,
   listLocalSnapshots,
+  saveLocalComment,
   saveLocalSnapshot,
 } from '../state/db';
 import { isCloudSyncEnabled } from './cloud';
@@ -270,6 +276,206 @@ export async function recordWorkspaceActivity(params: {
       });
     } catch {
       // ignore background telemetry failures
+    }
+  }
+}
+
+export function extractMentionsFromText(text: string): string[] {
+  const found = new Set<string>();
+  const re = /@([A-Za-z][A-Za-z0-9._-]*(?:\s[A-Za-z][A-Za-z0-9._-]*)?)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    found.add(m[1].trim());
+  }
+  return Array.from(found).slice(0, 12);
+}
+
+export async function listReportComments(reportId: string): Promise<ReportCommentThread[]> {
+  if (isCloudSyncEnabled()) {
+    try {
+      const res = await fetch(
+        `/api/workspace/collab?resource=comments&reportId=${encodeURIComponent(reportId)}`,
+        { credentials: 'same-origin', cache: 'no-store' }
+      );
+      if (res.ok) {
+        const data = (await res.json()) as { comments?: ReportCommentThread[] };
+        return data.comments ?? [];
+      }
+    } catch {
+      // fall through to local IDB
+    }
+  }
+  return listLocalComments(reportId);
+}
+
+export async function createReportComment(params: {
+  reportId: string;
+  reportTitle: string;
+  sectionKey: LockableSectionKey;
+  fieldLabel: string;
+  authorName: string;
+  body: string;
+}): Promise<ReportCommentThread> {
+  const now = new Date().toISOString();
+  const commentId = `cmt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const mentions = extractMentionsFromText(params.body);
+
+  const localThread: ReportCommentThread = {
+    id: commentId,
+    reportId: params.reportId,
+    sectionKey: params.sectionKey,
+    fieldLabel: params.fieldLabel,
+    authorName: params.authorName || 'Member',
+    body: params.body.trim(),
+    mentions,
+    resolved: false,
+    resolvedBy: null,
+    resolvedAt: null,
+    replies: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  if (isCloudSyncEnabled()) {
+    try {
+      const res = await fetch('/api/workspace/collab', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: CSRF_HEADERS,
+        body: JSON.stringify({
+          op: 'create_comment',
+          commentId,
+          reportId: params.reportId,
+          reportTitle: params.reportTitle,
+          sectionKey: params.sectionKey,
+          fieldLabel: params.fieldLabel,
+          body: params.body.trim(),
+          mentions,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { comment?: ReportCommentThread };
+        if (data.comment) {
+          await saveLocalComment(data.comment).catch(() => {});
+          return data.comment;
+        }
+      }
+    } catch {
+      // fallback to local
+    }
+  }
+
+  await saveLocalComment(localThread).catch(() => {});
+  return localThread;
+}
+
+export async function replyReportComment(params: {
+  reportId: string;
+  comment: ReportCommentThread;
+  authorName: string;
+  body: string;
+}): Promise<ReportCommentThread> {
+  const mentions = extractMentionsFromText(params.body);
+  const reply: ReportCommentReply = {
+    id: `rep_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    authorName: params.authorName || 'Member',
+    body: params.body.trim(),
+    mentions,
+    createdAt: new Date().toISOString(),
+  };
+
+  if (isCloudSyncEnabled()) {
+    try {
+      const res = await fetch('/api/workspace/collab', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: CSRF_HEADERS,
+        body: JSON.stringify({
+          op: 'reply_comment',
+          reportId: params.reportId,
+          commentId: params.comment.id,
+          body: params.body.trim(),
+          mentions,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { comment?: ReportCommentThread };
+        if (data.comment) {
+          await saveLocalComment(data.comment).catch(() => {});
+          return data.comment;
+        }
+      }
+    } catch {
+      // fallback to local
+    }
+  }
+
+  const updated: ReportCommentThread = {
+    ...params.comment,
+    replies: [...params.comment.replies, reply],
+    updatedAt: reply.createdAt,
+  };
+  await saveLocalComment(updated).catch(() => {});
+  return updated;
+}
+
+export async function resolveReportComment(params: {
+  reportId: string;
+  reportTitle: string;
+  comment: ReportCommentThread;
+  actorName: string;
+  resolved: boolean;
+}): Promise<ReportCommentThread> {
+  if (isCloudSyncEnabled()) {
+    try {
+      const res = await fetch('/api/workspace/collab', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: CSRF_HEADERS,
+        body: JSON.stringify({
+          op: 'resolve_comment',
+          reportId: params.reportId,
+          reportTitle: params.reportTitle,
+          commentId: params.comment.id,
+          resolved: params.resolved,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { comment?: ReportCommentThread };
+        if (data.comment) {
+          await saveLocalComment(data.comment).catch(() => {});
+          return data.comment;
+        }
+      }
+    } catch {
+      // fallback
+    }
+  }
+
+  const now = new Date().toISOString();
+  const updated: ReportCommentThread = {
+    ...params.comment,
+    resolved: params.resolved,
+    resolvedBy: params.resolved ? params.actorName : null,
+    resolvedAt: params.resolved ? now : null,
+    updatedAt: now,
+  };
+  await saveLocalComment(updated).catch(() => {});
+  return updated;
+}
+
+export async function removeReportComment(reportId: string, commentId: string): Promise<void> {
+  await deleteLocalComment(commentId).catch(() => {});
+  if (isCloudSyncEnabled()) {
+    try {
+      await fetch('/api/workspace/collab', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: CSRF_HEADERS,
+        body: JSON.stringify({ op: 'delete_comment', reportId, commentId }),
+      });
+    } catch {
+      // ignore
     }
   }
 }

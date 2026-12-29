@@ -120,6 +120,18 @@ export async function cloudListReports(): Promise<ReportData[]> {
   return data.reports ?? [];
 }
 
+export async function cloudGetReport(id: string): Promise<ReportData | null> {
+  const res = await fetch(`/api/reports/${encodeURIComponent(id)}`, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  if (res.status === 401) throw new Error('SESSION_EXPIRED');
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Failed to load report (${res.status})`);
+  const data = (await res.json()) as { report?: ReportData };
+  return data.report ?? null;
+}
+
 export async function cloudSaveReport(
   report: ReportData,
   opts?: { expectedVersion?: number; force?: boolean }

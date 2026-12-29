@@ -108,6 +108,10 @@ function actionBadgeMeta(action: ActivityLogEntry['action']): {
       return { label: 'Link Rotated', icon: <RotateCcw size={11.5} />, cls: 'warn' };
     case 'share_link_revoked':
       return { label: 'Link Revoked', icon: <Lock size={11.5} />, cls: 'danger' };
+    case 'comment_added':
+      return { label: 'Comment', icon: <FileEdit size={11.5} />, cls: 'accent' };
+    case 'comment_resolved':
+      return { label: 'Resolved', icon: <ShieldCheck size={11.5} />, cls: 'ok' };
     default:
       return { label: 'Saved', icon: <FileEdit size={11.5} />, cls: 'accent' };
   }

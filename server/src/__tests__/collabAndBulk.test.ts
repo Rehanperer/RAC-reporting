@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { createDefaultClubDirectory, createEmptyReport } from '../../../shared/types.js';
+import { threeWayMergeReports } from '../../../shared/autoMerge.js';
+import {
+  heuristicAutoMapSdgsAndRotary,
+  matchOfficialRotaryOption,
+  matchOfficialSdgOption,
+} from '../../../shared/sdgMapper.js';
 import {
   computeReportDiff,
   enforceReportLocks,
@@ -237,5 +243,110 @@ describe('Smart Excel / Google Sheets Bulk Importer', () => {
       paid: 'YES',
     });
     expect(built.notes.some((n) => n.includes('https://'))).toBe(true);
+  });
+});
+
+describe('3-Way Field-Level Auto-Merge (#7) & SDG/Rotary Auto-Mapper (#15)', () => {
+  it('auto-merges non-overlapping edits across sections, SDGs, and concurrent table row additions with zero conflicts', () => {
+    const base = createEmptyReport('rep_merge_1', 'Green Campus');
+    base.version = 3;
+    base.venue = 'ECU Campus';
+    base.incomes = [{ id: 'i1', what: 'Club Fund', date: '2026-10-01', amount: '10000' }];
+
+    // Teammate A (local) edits Section 02 Description, picks SDG 13, and adds Income i2
+    const local = structuredClone(base);
+    local.projectDescription = 'Tree planting and recycling awareness drive.';
+    local.sdgSelections = { 13: '13.1: Strengthen resilience to climate hazards' };
+    local.incomes.push({ id: 'i2', what: 'Ticket Sales', date: '2026-10-05', amount: '15000' });
+
+    // Teammate B (remote) edits Section 01 Venue, picks SDG 15, and adds Income i3
+    const remote = structuredClone(base);
+    remote.version = 4;
+    remote.updatedBy = 'Kavindi';
+    remote.venue = 'Colombo Park';
+    remote.sdgSelections = { 15: '15.1: Protect terrestrial ecosystems' };
+    remote.incomes.push({ id: 'i3', what: 'Sponsor Grant', date: '2026-10-06', amount: '25000' });
+
+    const res = threeWayMergeReports(base, local, remote);
+    expect(res.conflicts).toEqual([]);
+    expect(res.merged.version).toBe(4);
+    expect(res.merged.venue).toBe('Colombo Park');
+    expect(res.merged.projectDescription).toBe('Tree planting and recycling awareness drive.');
+    expect(res.merged.sdgSelections[13]).toBe('13.1: Strengthen resilience to climate hazards');
+    expect(res.merged.sdgSelections[15]).toBe('15.1: Protect terrestrial ecosystems');
+    expect(res.merged.incomes.map((i) => i.id).sort()).toEqual(['i1', 'i2', 'i3']);
+    expect(res.remoteAppliedFields).toContain('Venue');
+    expect(res.localKeptFields).toContain('Project Description');
+  });
+
+  it('detects true same-field conflicts while preserving local draft text safely', () => {
+    const base = createEmptyReport('rep_merge_2', 'Blood Drive');
+    base.venue = 'Hall A';
+
+    const local = structuredClone(base);
+    local.venue = 'Hall B (Local)';
+
+    const remote = structuredClone(base);
+    remote.version = 2;
+    remote.venue = 'Hall C (Remote)';
+
+    const res = threeWayMergeReports(base, local, remote);
+    expect(res.conflicts).toContain('Venue');
+    expect(res.merged.venue).toBe('Hall B (Local)');
+  });
+
+  it('maps SDG & Rotary Focus suggestions strictly to official template catalog values', () => {
+    const mockSdgs = [
+      {
+        number: 4,
+        label: 'SDG 4',
+        mainGoal: 'Quality Education',
+        sdtId: 'sdg_4',
+        options: [
+          { value: '4.1: Ensure free primary education', displayText: '4.1: Ensure free primary education' },
+          { value: '4.7: Education for sustainable development', displayText: '4.7: Education for sustainable development' },
+        ],
+      },
+      {
+        number: 13,
+        label: 'SDG 13',
+        mainGoal: 'Climate Action',
+        sdtId: 'sdg_13',
+        options: [
+          { value: '13.1: Strengthen resilience to climate-related hazards', displayText: '13.1: Strengthen resilience to climate-related hazards' },
+        ],
+      },
+      {
+        number: 15,
+        label: 'SDG 15',
+        mainGoal: 'Life on Land',
+        sdtId: 'sdg_15',
+        options: [
+          { value: '15.1: Conservation of terrestrial ecosystems', displayText: '15.1: Conservation of terrestrial ecosystems' },
+        ],
+      },
+    ];
+    const mockRotary = [
+      { value: 'Supporting the Environment', displayText: 'Supporting the Environment' },
+      { value: 'Basic Education and Literacy', displayText: 'Basic Education and Literacy' },
+      { value: 'Disease Prevention and Treatment', displayText: 'Disease Prevention and Treatment' },
+    ];
+
+    expect(matchOfficialSdgOption(mockSdgs, 4, '4.7')?.option.value).toBe(
+      '4.7: Education for sustainable development'
+    );
+    expect(matchOfficialRotaryOption(mockRotary, 'environment')?.value).toBe(
+      'Supporting the Environment'
+    );
+
+    const auto = heuristicAutoMapSdgsAndRotary(
+      'Green Campus Tree Planting Workshop & Climate Resilience Training for university students',
+      mockSdgs,
+      mockRotary
+    );
+    expect(auto.sdgs.map((s) => s.sdgNumber)).toContain(13);
+    expect(auto.sdgs.map((s) => s.sdgNumber)).toContain(15);
+    expect(auto.rotaryFocusAreas.map((r) => r.value)).toContain('Supporting the Environment');
+    expect(auto.rotaryFocusAreas.map((r) => r.value)).toContain('Basic Education and Literacy');
   });
 });
