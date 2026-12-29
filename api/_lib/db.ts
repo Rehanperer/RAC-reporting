@@ -98,6 +98,7 @@ export function ensureSchema(): Promise<void> {
           cursor_x DOUBLE PRECISION,
           cursor_y DOUBLE PRECISION,
           cursor_scope TEXT,
+          cursor_anchor TEXT,
           cursor_click_ts BIGINT,
           cursor_moved_at TIMESTAMPTZ,
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -109,6 +110,7 @@ export function ensureSchema(): Promise<void> {
       await sql`ALTER TABLE report_presence ADD COLUMN IF NOT EXISTS cursor_x DOUBLE PRECISION`;
       await sql`ALTER TABLE report_presence ADD COLUMN IF NOT EXISTS cursor_y DOUBLE PRECISION`;
       await sql`ALTER TABLE report_presence ADD COLUMN IF NOT EXISTS cursor_scope TEXT`;
+      await sql`ALTER TABLE report_presence ADD COLUMN IF NOT EXISTS cursor_anchor TEXT`;
       await sql`ALTER TABLE report_presence ADD COLUMN IF NOT EXISTS cursor_click_ts BIGINT`;
       await sql`ALTER TABLE report_presence ADD COLUMN IF NOT EXISTS cursor_moved_at TIMESTAMPTZ`;
 
@@ -155,6 +157,41 @@ export function ensureSchema(): Promise<void> {
       await sql`
         CREATE INDEX IF NOT EXISTS idx_workspace_activity_report_time
         ON workspace_activity (report_id, created_at DESC)
+      `;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS report_share_links (
+          id TEXT PRIMARY KEY,
+          report_id TEXT NOT NULL,
+          token_hash TEXT NOT NULL UNIQUE,
+          token_ciphertext TEXT NOT NULL,
+          created_by TEXT NOT NULL,
+          hide_finance BOOLEAN NOT NULL DEFAULT FALSE,
+          view_count INTEGER NOT NULL DEFAULT 0,
+          expires_at TIMESTAMPTZ,
+          revoked_at TIMESTAMPTZ,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          last_accessed_at TIMESTAMPTZ
+        )
+      `;
+
+      await sql`
+        CREATE INDEX IF NOT EXISTS idx_report_share_links_report
+        ON report_share_links (report_id, revoked_at)
+      `;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS share_access_attempts (
+          id BIGSERIAL PRIMARY KEY,
+          ip_hash TEXT NOT NULL,
+          success BOOLEAN NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
+
+      await sql`
+        CREATE INDEX IF NOT EXISTS idx_share_attempts_ip_time
+        ON share_access_attempts (ip_hash, created_at DESC)
       `;
     })().catch((err) => {
       _schemaReady = null;

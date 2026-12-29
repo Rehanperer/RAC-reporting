@@ -102,6 +102,12 @@ function actionBadgeMeta(action: ActivityLogEntry['action']): {
       return { label: 'DOCX Import', icon: <FilePlus2 size={11.5} />, cls: 'accent' };
     case 'report_deleted':
       return { label: 'Deleted', icon: <Trash2 size={11.5} />, cls: 'danger' };
+    case 'share_link_created':
+      return { label: 'Share Link', icon: <ShieldCheck size={11.5} />, cls: 'ok' };
+    case 'share_link_rotated':
+      return { label: 'Link Rotated', icon: <RotateCcw size={11.5} />, cls: 'warn' };
+    case 'share_link_revoked':
+      return { label: 'Link Revoked', icon: <Lock size={11.5} />, cls: 'danger' };
     default:
       return { label: 'Saved', icon: <FileEdit size={11.5} />, cls: 'accent' };
   }

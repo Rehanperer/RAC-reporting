@@ -377,15 +377,80 @@ export interface ActivityLogEntry {
     | 'report_locked'
     | 'report_unlocked'
     | 'bulk_imported'
-    | 'ai_updated';
+    | 'bulk_imported'
+    | 'ai_updated'
+    | 'share_link_created'
+    | 'share_link_rotated'
+    | 'share_link_revoked';
   summary: string;
   createdAt: string;
 }
 
+export interface ShareLinkMeta {
+  reportId: string;
+  token?: string;
+  hideFinance: boolean;
+  viewCount: number;
+  createdBy: string;
+  createdAt: string;
+  expiresAt: string | null;
+  lastAccessedAt: string | null;
+}
+
+export interface PublicReportPreview {
+  title: string;
+  projectName: string;
+  projectType: string;
+  clubs: string;
+  projectDate: string;
+  projectInitiatedDate: string;
+  venue: string;
+  avenue: string;
+  secondaryAvenue: string;
+  currency: ReportData['currency'];
+  hideFinance: boolean;
+  projectDescription: string;
+  focusArea1: string;
+  focusArea2: string;
+  focusArea3: string;
+  overallGoalsAndTakeaways: string;
+  objective1: string;
+  objective2: string;
+  objective3: string;
+  howObjective1Met: string;
+  howObjective2Met: string;
+  howObjective3Met: string;
+  sdgSelections: Record<number, string>;
+  rotaryFocusAreas: [string, string, string];
+  otherGoals: string;
+  chairs: [string, string, string];
+  committee: CommitteeMember[];
+  rotaractAttendance: AttendanceEntry[];
+  dscAttendance: string;
+  otherAttendance: AttendanceEntry[];
+  incomes: FinanceEntry[];
+  expenses: FinanceEntry[];
+  projectPlanning: string;
+  prPlanTimeline: string[];
+  prLinks: PrLinkEntry[];
+  beneficiaries: string[];
+  partners: string[];
+  shortTermOutcomes: string;
+  longTermOutcomes: string;
+  scopeForImprovement: string;
+  photoLayoutMode: PhotoLayoutMode;
+  photoPreset: PhotoPreset;
+  photos: PhotoItem[];
+  annualSummary: AnnualSummaryData;
+  design: DesignConfig;
+  updatedAt: string;
+}
+
 export interface LocalCursorPayload {
-  x: number; // 0..1 normalized inside active content surface
-  y: number; // 0..1 normalized inside active content surface
+  x: number; // 0..1 normalized inside anchor (or content surface if no anchor)
+  y: number; // 0..1 normalized inside anchor (or content surface if no anchor)
   scope: 'editor' | 'design';
+  anchor?: string | null; // e.g., "card:0" in editor or "page:sec02" in design mode
   clickTs?: number;
   moved?: boolean;
 }
@@ -399,6 +464,7 @@ export interface CollaboratorPresence {
   cursorX?: number | null;
   cursorY?: number | null;
   cursorScope?: 'editor' | 'design' | null;
+  cursorAnchor?: string | null;
   cursorClickTs?: number | null;
   cursorMovedAt?: string | null;
 }

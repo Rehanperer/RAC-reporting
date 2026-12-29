@@ -54,6 +54,7 @@ import {
   Camera,
   Star,
   Wrench,
+  Share2,
 } from 'lucide-react';
 import {
   computeReportTotals,
@@ -135,12 +136,18 @@ import {
 } from './api/cloud';
 import {
   createReportSnapshot,
+  getPresenceTabId,
   recordWorkspaceActivity,
   sendPresenceHeartbeat,
   sendPresenceLeave,
 } from './api/collab';
 import { SectionPresenceBanner } from './components/collab/PresencePill';
-import { LiveCursorsOverlay } from './components/collab/LiveCursorsOverlay';
+import { computeAnchoredCursor, LiveCursorsOverlay } from './components/collab/LiveCursorsOverlay';
+import {
+  extractShareTokenFromUrl,
+  resolveShareToken,
+  type ShareResolveResult,
+} from './api/share';
 import { LockControlsBar } from './components/collab/LockControlsBar';
 import { ClubLoginScreen } from './components/auth/ClubLoginScreen';
 import {
@@ -175,6 +182,12 @@ const PreviewPane = lazy(() =>
 );
 const PrintSheet = lazy(() =>
   import('./components/print/PrintSheet').then((m) => ({ default: m.PrintSheet }))
+);
+const ShareLinkModal = lazy(() =>
+  import('./components/share/ShareLinkModal').then((m) => ({ default: m.ShareLinkModal }))
+);
+const SharedReportView = lazy(() =>
+  import('./components/share/SharedReportView').then((m) => ({ default: m.SharedReportView }))
 );
 
 const PhotoSection = lazy(() =>
@@ -339,7 +352,7 @@ function newReportId(): string {
 }
 
 export const App: React.FC = () => {
-  const { preference, setPreference } = useTheme();
+  const { preference, setPreference, resolvedTheme } = useTheme();
   const { isMobile } = useViewportMode();
   const mobileKeyboardOpen = useVirtualKeyboardOpen(isMobile);
 
@@ -395,6 +408,11 @@ export const App: React.FC = () => {
   const [rocketState, setRocketState] = useState<RocketLaunchState | null>(null);
   const [showReportsModal, setShowReportsModal] = useState(false);
   const [showImportDocxModal, setShowImportDocxModal] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [shareToken, setShareToken] = useState<string | null>(() => extractShareTokenFromUrl());
+  const [shareLoading, setShareLoading] = useState<boolean>(() => Boolean(extractShareTokenFromUrl()));
+  const [shareResult, setShareResult] = useState<ShareResolveResult | null>(null);
+  const pendingShareReportIdRef = useRef<string | null>(null);
   const [showDirectoryModal, setShowDirectoryModal] = useState(false);
   const [showWelcomeModal, setShowWelcomeModal] = useState(false);
   const [showHelpModal, setShowHelpModal] = useState(false);
@@ -428,6 +446,9 @@ export const App: React.FC = () => {
   const lockWarnThrottleRef = useRef<number>(0);
   const localCursorRef = useRef<LocalCursorPayload | null | undefined>(undefined);
   const lastCursorMoveTsRef = useRef<number>(0);
+  const dirtyCursorRef = useRef<boolean>(false);
+  const broadcastCursorRef = useRef<((cursor: LocalCursorPayload | null) => void) | null>(null);
+  const lastBroadcastTsRef = useRef<number>(0);
   const hasTeammatesRef = useRef<boolean>(false);
   const immediatePulseRef = useRef<(() => void) | null>(null);
   const lastImmediateTsRef = useRef<number>(0);
@@ -489,6 +510,43 @@ export const App: React.FC = () => {
       .catch(() => setSession({ mode: 'local', authenticated: true }));
   }, []);
 
+  // 1b. Resolve /s/<token> shareable link on boot (guests -> read-only preview; logged-in -> direct editor)
+  useEffect(() => {
+    if (!shareToken) return;
+    let cancelled = false;
+    setShareLoading(true);
+    fetchTemplateMetadata()
+      .then((m) => {
+        if (!cancelled) setMetadata(m);
+      })
+      .catch(() => {});
+
+    resolveShareToken(shareToken)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.ok && res.mode === 'editor') {
+          pendingShareReportIdRef.current = res.reportId;
+          setShareToken(null);
+          setShareResult(null);
+          try {
+            window.history.replaceState({}, '', '/');
+          } catch {
+            // ignore history restriction
+          }
+          notify('Opened shared report in edit mode.');
+        } else {
+          setShareResult(res);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setShareLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [shareToken, notify]);
+
   const handleSessionExpired = useCallback(() => {
     setSession({ mode: 'cloud', authenticated: false });
     notify('Your club session expired or was signed out. Please sign in again.');
@@ -544,6 +602,15 @@ export const App: React.FC = () => {
           setSyncConflict(null);
           setRemoteUpdate(null);
           setActiveReport((cur) => {
+            const shareTargetId = pendingShareReportIdRef.current;
+            if (shareTargetId) {
+              const target = loadedReports.find((r) => r.id === shareTargetId);
+              if (target) {
+                pendingShareReportIdRef.current = null;
+                void setMeta('activeReportId', target.id);
+                return target;
+              }
+            }
             const keepId = cur?.id || lastId;
             return loadedReports.find((r) => r.id === keepId) ?? loadedReports[0];
           });
@@ -791,9 +858,18 @@ export const App: React.FC = () => {
       const now = Date.now();
       if (cursor?.moved) {
         lastCursorMoveTsRef.current = now;
+        dirtyCursorRef.current = true;
       }
+
+      // 1. Instant ~30fps BroadcastChannel stream for same-browser side-by-side tabs
+      if (immediate || cursor === null || now - lastBroadcastTsRef.current >= 32) {
+        lastBroadcastTsRef.current = now;
+        broadcastCursorRef.current?.(cursor);
+      }
+
+      // 2. Fast trailing-edge coalesced push to Neon for cross-device teammates (~220ms)
       if (hasTeammatesRef.current) {
-        const minGap = immediate ? 280 : 420;
+        const minGap = immediate ? 160 : 220;
         if ((immediate || cursor?.moved) && now - lastImmediateTsRef.current >= minGap) {
           lastImmediateTsRef.current = now;
           immediatePulseRef.current?.();
@@ -806,6 +882,7 @@ export const App: React.FC = () => {
   // Clear local cursor coordinate when switching section/mode so stale pointer never ghosts into another section
   useEffect(() => {
     localCursorRef.current = null;
+    dirtyCursorRef.current = false;
   }, [presenceSection, activeReportIdForPresence]);
 
   useEffect(() => {
@@ -814,22 +891,127 @@ export const App: React.FC = () => {
       setRemoteUpdate(null);
       hasTeammatesRef.current = false;
       immediatePulseRef.current = null;
+      broadcastCursorRef.current = null;
       return;
     }
 
     let cancelled = false;
     let timerId: number | null = null;
     let inFlight = false;
+    const myTabSuffix = getPresenceTabId().slice(-10);
+    let serverPeers: CollaboratorPresence[] = [];
+    const fastLocalPeers = new Map<string, CollaboratorPresence & { _fastTs: number }>();
+
+    const mergeAndPublish = () => {
+      if (cancelled) return;
+      const nowMs = Date.now();
+      // Drop stale BroadcastChannel entries (> 25s)
+      for (const [k, v] of fastLocalPeers.entries()) {
+        if (nowMs - v._fastTs > 25_000) fastLocalPeers.delete(k);
+      }
+
+      const byKey = new Map<string, CollaboratorPresence>();
+      for (const peer of serverPeers) {
+        byKey.set(peer.sessionId, peer);
+      }
+      for (const [tabSuffix, fastPeer] of fastLocalPeers.entries()) {
+        // Match existing server peer with same tab suffix so we never double-render a tab
+        let matchedId: string | null = null;
+        for (const sid of byKey.keys()) {
+          if (sid.endsWith(`_${tabSuffix}`)) {
+            matchedId = sid;
+            break;
+          }
+        }
+        const targetId = matchedId ?? `bc_${tabSuffix}`;
+        const existing = matchedId ? byKey.get(matchedId) : undefined;
+        const { _fastTs: _ignore, ...cleanFast } = fastPeer;
+        const serverMovedMs = existing?.cursorMovedAt ? new Date(existing.cursorMovedAt).getTime() : 0;
+        const fastMovedMs = cleanFast.cursorMovedAt ? new Date(cleanFast.cursorMovedAt).getTime() : 0;
+        if (!existing || fastMovedMs >= serverMovedMs - 200) {
+          byKey.set(targetId, { ...cleanFast, sessionId: targetId });
+        }
+      }
+
+      const merged = Array.from(byKey.values());
+      hasTeammatesRef.current = merged.length > 0;
+      setCollaborators(merged);
+    };
+
+    // Instant zero-latency same-browser BroadcastChannel for silky 30fps multi-tab collaboration
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        bc = new BroadcastChannel('rac_live_cursors_v1');
+        bc.onmessage = (ev: MessageEvent) => {
+          const msg = ev.data as {
+            type?: string;
+            tabSuffix?: string;
+            reportId?: string;
+            memberName?: string;
+            activeSection?: string;
+            cursor?: LocalCursorPayload | null;
+            ts?: number;
+          };
+          if (!msg || !msg.tabSuffix || msg.tabSuffix === myTabSuffix) return;
+          if (msg.type === 'leave' || msg.reportId !== activeReportIdForPresence) {
+            if (fastLocalPeers.delete(msg.tabSuffix)) mergeAndPublish();
+            return;
+          }
+          if (msg.type === 'cursor') {
+            const isoNow = new Date(msg.ts || Date.now()).toISOString();
+            const cur = msg.cursor;
+            fastLocalPeers.set(msg.tabSuffix, {
+              sessionId: `bc_${msg.tabSuffix}`,
+              memberName: msg.memberName || 'Member',
+              activeSection: msg.activeSection || 'cover',
+              updatedAt: isoNow,
+              isSelf: false,
+              cursorX: cur ? cur.x : null,
+              cursorY: cur ? cur.y : null,
+              cursorScope: cur ? cur.scope : null,
+              cursorAnchor: cur?.anchor ?? null,
+              cursorClickTs: cur?.clickTs ?? null,
+              cursorMovedAt: cur ? isoNow : null,
+              _fastTs: Date.now(),
+            });
+            mergeAndPublish();
+          }
+        };
+      } catch {
+        bc = null;
+      }
+    }
+
+    broadcastCursorRef.current = (cursor) => {
+      if (!bc) return;
+      try {
+        bc.postMessage({
+          type: 'cursor',
+          tabSuffix: myTabSuffix,
+          reportId: activeReportIdForPresence,
+          memberName: sessionRef.current?.memberName || 'Member',
+          activeSection: presenceSection,
+          cursor,
+          ts: Date.now(),
+        });
+      } catch {
+        // ignore closed channel
+      }
+    };
 
     const scheduleNext = () => {
       if (cancelled) return;
       if (timerId !== null) window.clearTimeout(timerId);
-      // Adaptive cadence:
-      // - 450ms silky real-time sync while actively moving with teammates present
-      // - 1100ms smooth receive cadence when teammates are present and locally idle
-      // - 4000ms fast discovery when solo so a newly joining teammate/tab appears promptly
-      const recentlyMoved = Date.now() - lastCursorMoveTsRef.current < 3500;
-      const delayMs = hasTeammatesRef.current ? (recentlyMoved ? 450 : 1100) : 4000;
+      // Trailing-edge flush: if pointer moved while a request was in flight, dispatch right away after 160ms!
+      const recentlyMoved = Date.now() - lastCursorMoveTsRef.current < 2800;
+      const delayMs = hasTeammatesRef.current
+        ? dirtyCursorRef.current
+          ? 160
+          : recentlyMoved
+            ? 240
+            : 650
+        : 2800;
       timerId = window.setTimeout(() => void ping(), delayMs);
     };
 
@@ -839,6 +1021,7 @@ export const App: React.FC = () => {
         return;
       }
       inFlight = true;
+      dirtyCursorRef.current = false;
       const pendingCursor = localCursorRef.current;
       // After consuming a move/click payload, mark moved=false so server idle-timer tracks real pauses
       if (pendingCursor && typeof pendingCursor === 'object') {
@@ -846,6 +1029,7 @@ export const App: React.FC = () => {
           x: pendingCursor.x,
           y: pendingCursor.y,
           scope: pendingCursor.scope,
+          anchor: pendingCursor.anchor ?? null,
           moved: false,
         };
       }
@@ -856,9 +1040,8 @@ export const App: React.FC = () => {
           pendingCursor
         );
         if (cancelled || !res) return;
-        const others = (res.collaborators || []).filter((c) => !c.isSelf);
-        hasTeammatesRef.current = others.length > 0;
-        setCollaborators(others);
+        serverPeers = (res.collaborators || []).filter((c) => !c.isSelf);
+        mergeAndPublish();
         const curVer = activeReportRef.current?.version ?? 0;
         if (res.latestVersion && curVer > 0 && res.latestVersion > curVer) {
           setRemoteUpdate({ version: res.latestVersion, updatedBy: res.latestUpdatedBy });
@@ -882,7 +1065,14 @@ export const App: React.FC = () => {
     const onFocus = () => {
       if (!document.hidden) void ping();
     };
-    const onUnload = () => sendPresenceLeave();
+    const onUnload = () => {
+      try {
+        bc?.postMessage({ type: 'leave', tabSuffix: myTabSuffix });
+      } catch {
+        // ignore
+      }
+      sendPresenceLeave();
+    };
 
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('focus', onFocus);
@@ -892,6 +1082,13 @@ export const App: React.FC = () => {
     return () => {
       cancelled = true;
       immediatePulseRef.current = null;
+      broadcastCursorRef.current = null;
+      try {
+        bc?.postMessage({ type: 'leave', tabSuffix: myTabSuffix });
+        bc?.close();
+      } catch {
+        // ignore
+      }
       if (timerId !== null) window.clearTimeout(timerId);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('focus', onFocus);
@@ -2209,6 +2406,52 @@ export const App: React.FC = () => {
     }
   };
 
+  // Shareable link route (/s/<token>): guests see clean read-only details/document preview;
+  // signing in seamlessly upgrades them straight into full edit mode for that exact report.
+  if (shareToken) {
+    return (
+      <>
+        <Suspense
+          fallback={
+            <div className="login-shell">
+              <TopActivityBar active />
+              <WorkspaceLoader label="Opening shared report preview..." />
+            </div>
+          }
+        >
+          <SharedReportView
+            loading={shareLoading}
+            result={shareResult}
+            metadata={metadata}
+            theme={resolvedTheme}
+            onToggleTheme={() => setPreference(resolvedTheme === 'dark' ? 'light' : 'dark')}
+            onAuthenticatedFromShare={(nextSession) => {
+              const token = shareToken;
+              void (async () => {
+                if (token) {
+                  const resolved = await resolveShareToken(token);
+                  if (resolved.ok && resolved.mode === 'editor') {
+                    pendingShareReportIdRef.current = resolved.reportId;
+                  }
+                }
+                setShareToken(null);
+                setShareResult(null);
+                try {
+                  window.history.replaceState({}, '', '/');
+                } catch {
+                  // ignore
+                }
+                setSession(nextSession);
+                notify(`Welcome, ${nextSession.memberName || 'Member'}! Opening shared report...`);
+              })();
+            }}
+          />
+        </Suspense>
+        {toast && <div className="toast">{toast}</div>}
+      </>
+    );
+  }
+
   if (session === null) {
     return (
       <div className="login-shell">
@@ -3085,6 +3328,21 @@ export const App: React.FC = () => {
 
           <button
             type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              setShowNewMenu(false);
+              setShowToolsMenu(false);
+              setShowMemberMenu(false);
+              setShowShareModal(true);
+            }}
+            title="Create or manage a secure shareable link for this report"
+          >
+            <Share2 size={13.5} />
+            <span className="hide-on-tight">Share</span>
+          </button>
+
+          <button
+            type="button"
             data-tour="btn-ai-copilot"
             className={`btn btn-sm btn-ai-copilot${showAiDrawer ? ' active' : ''}`}
             onClick={() => setShowAiDrawer((o) => !o)}
@@ -3574,29 +3832,26 @@ export const App: React.FC = () => {
                   className={`${isZenActive ? 'focus-mode-editor ' : ''}editor-content-surface section-enter`}
                   onPointerMove={(e) => {
                     if (!isCloudMode) return;
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    if (rect.width < 10 || rect.height < 10) return;
-                    handleLocalCursorEvent({
-                      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
-                      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
-                      scope: 'editor',
-                      moved: true,
-                    });
+                    const payload = computeAnchoredCursor(
+                      e.currentTarget,
+                      e.target,
+                      e.clientX,
+                      e.clientY,
+                      'editor'
+                    );
+                    if (payload) handleLocalCursorEvent(payload);
                   }}
                   onPointerDown={(e) => {
                     if (!isCloudMode) return;
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    if (rect.width < 10 || rect.height < 10) return;
-                    handleLocalCursorEvent(
-                      {
-                        x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
-                        y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
-                        scope: 'editor',
-                        clickTs: Date.now(),
-                        moved: true,
-                      },
-                      true
+                    const payload = computeAnchoredCursor(
+                      e.currentTarget,
+                      e.target,
+                      e.clientX,
+                      e.clientY,
+                      'editor',
+                      Date.now()
                     );
+                    if (payload) handleLocalCursorEvent(payload, true);
                   }}
                 >
                   <LiveCursorsOverlay
@@ -4064,6 +4319,19 @@ export const App: React.FC = () => {
         </Suspense>
       )}
 
+      {showShareModal && (
+        <Suspense fallback={null}>
+          <ShareLinkModal
+            open={showShareModal}
+            onClose={() => setShowShareModal(false)}
+            reportId={activeReport.id}
+            reportTitle={activeReport.projectName || activeReport.title || 'Untitled Report'}
+            isCloudMode={isCloudMode}
+            onNotify={notify}
+          />
+        </Suspense>
+      )}
+
       {!isMobile &&
         showAiDrawer &&
         renderAiCopilot({
@@ -4130,6 +4398,7 @@ export const App: React.FC = () => {
               audit={audit}
               exporting={exporting}
               onExportDocx={handleExportClick}
+              onOpenShare={() => setShowShareModal(true)}
               onOpenAudit={() => setAuditModalState({ open: true, fromExport: false })}
               onPrintPdf={handlePrintPdf}
               onExportJson={handleExportJson}

@@ -15,7 +15,7 @@ import {
 } from '../../../../shared/types';
 import type { SectionId } from '../form/FormSections';
 import type { DesignSelection } from './selectionTypes';
-import { LiveCursorsOverlay } from '../collab/LiveCursorsOverlay';
+import { computeAnchoredCursor, LiveCursorsOverlay } from '../collab/LiveCursorsOverlay';
 import {
   canonicalizeRichValue,
   hasRichContent,
@@ -1450,29 +1450,26 @@ export const InteractiveDocCanvas: React.FC<InteractiveDocCanvasProps> = ({
         style={{ zoom, position: 'relative' }}
         onPointerMove={(e) => {
           if (!onLocalCursorEvent) return;
-          const rect = e.currentTarget.getBoundingClientRect();
-          if (rect.width < 10 || rect.height < 10) return;
-          onLocalCursorEvent({
-            x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
-            y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
-            scope: 'design',
-            moved: true,
-          });
+          const payload = computeAnchoredCursor(
+            e.currentTarget,
+            e.target,
+            e.clientX,
+            e.clientY,
+            'design'
+          );
+          if (payload) onLocalCursorEvent(payload);
         }}
         onPointerDown={(e) => {
           if (!onLocalCursorEvent) return;
-          const rect = e.currentTarget.getBoundingClientRect();
-          if (rect.width < 10 || rect.height < 10) return;
-          onLocalCursorEvent(
-            {
-              x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
-              y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
-              scope: 'design',
-              clickTs: Date.now(),
-              moved: true,
-            },
-            true
+          const payload = computeAnchoredCursor(
+            e.currentTarget,
+            e.target,
+            e.clientX,
+            e.clientY,
+            'design',
+            Date.now()
           );
+          if (payload) onLocalCursorEvent(payload, true);
         }}
       >
         <LiveCursorsOverlay

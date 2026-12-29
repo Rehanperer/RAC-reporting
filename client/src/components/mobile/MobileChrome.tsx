@@ -33,6 +33,7 @@ import {
   Search,
   History,
   Activity,
+  Share2,
 } from 'lucide-react';
 import type { AuditSummary } from '../../../../shared/types';
 import type { SectionId } from '../form/FormSections';
@@ -395,11 +396,12 @@ export const MobileExportSheet: React.FC<{
   audit: AuditSummary;
   exporting: boolean;
   onExportDocx: () => void;
+  onOpenShare: () => void;
   onOpenAudit: () => void;
   onPrintPdf: () => void;
   onExportJson: () => void;
   onClose: () => void;
-}> = ({ projectTitle, audit, exporting, onExportDocx, onOpenAudit, onPrintPdf, onExportJson, onClose }) => {
+}> = ({ projectTitle, audit, exporting, onExportDocx, onOpenShare, onOpenAudit, onPrintPdf, onExportJson, onClose }) => {
   const issuesTotal = audit.mandatoryMissing + audit.qualityWarnings;
   return (
     <MobileSheet
@@ -444,6 +446,21 @@ export const MobileExportSheet: React.FC<{
       </button>
 
       <div className="mobile-sheet-list" style={{ marginTop: 10 }}>
+        <button
+          type="button"
+          className="mobile-action-row"
+          onClick={() => {
+            onClose();
+            onOpenShare();
+          }}
+        >
+          <Share2 size={17} style={{ color: 'var(--success)' }} />
+          <div className="menu-item-stack">
+            <span>Shareable Link</span>
+            <small>Read-only preview for guests · Direct edit for members</small>
+          </div>
+        </button>
+
         <button
           type="button"
           className="mobile-action-row"
