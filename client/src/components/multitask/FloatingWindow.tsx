@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Minus,
   Maximize2,
@@ -54,6 +54,50 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
 }) => {
   const dragZoneRef = useRef<SnapZone | null>(null);
   const meta = WINDOW_META[win.kind];
+  const winRef = useRef<HTMLElement>(null);
+  const prevMinimizedRef = useRef<boolean>(win.minimized);
+  const [geniePhase, setGeniePhase] = useState<'idle' | 'minimizing' | 'restoring'>('idle');
+  const [genieVector, setGenieVector] = useState<{ gx: number; gy: number }>({ gx: 0, gy: 220 });
+
+  const computeDockDelta = () => {
+    const winEl = winRef.current;
+    const wsEl = workspaceRef.current;
+    if (!winEl) return { gx: 0, gy: 240 };
+    const wr = winEl.getBoundingClientRect();
+    const dockEl = wsEl?.querySelector<HTMLElement>('.workspace-min-dock');
+    const wsRect = wsEl?.getBoundingClientRect();
+    const targetX = dockEl
+      ? dockEl.getBoundingClientRect().left + dockEl.getBoundingClientRect().width / 2
+      : wsRect
+        ? wsRect.left + wsRect.width / 2
+        : window.innerWidth / 2;
+    const targetY = dockEl
+      ? dockEl.getBoundingClientRect().top + dockEl.getBoundingClientRect().height / 2
+      : wsRect
+        ? wsRect.bottom - 26
+        : window.innerHeight - 26;
+    return {
+      gx: Math.round(targetX - (wr.left + wr.width / 2)),
+      gy: Math.round(targetY - wr.bottom),
+    };
+  };
+
+  useEffect(() => {
+    if (prevMinimizedRef.current && !win.minimized) {
+      setGeniePhase('restoring');
+    }
+    prevMinimizedRef.current = win.minimized;
+  }, [win.minimized]);
+
+  const handleGenieMinimize = () => {
+    if (geniePhase === 'minimizing') return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      onMinimize(win.id);
+      return;
+    }
+    setGenieVector(computeDockDelta());
+    setGeniePhase('minimizing');
+  };
 
   const getBounds = () => {
     const el = workspaceRef.current;
@@ -176,30 +220,48 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
     window.addEventListener('pointercancel', onUp);
   };
 
-  if (win.minimized) return null;
+  if (win.minimized && geniePhase !== 'minimizing') return null;
 
-  const style: React.CSSProperties = win.maximized
-    ? {
-        left: 8,
-        top: 8,
-        right: 8,
-        bottom: 8,
-        width: 'auto',
-        height: 'auto',
-        zIndex: win.zIndex,
-      }
-    : {
-        left: win.x,
-        top: win.y,
-        width: win.width,
-        height: win.height,
-        zIndex: win.zIndex,
-      };
+  const style: React.CSSProperties = {
+    ...(win.maximized
+      ? {
+          left: 8,
+          top: 8,
+          right: 8,
+          bottom: 8,
+          width: 'auto',
+          height: 'auto',
+          zIndex: win.zIndex,
+        }
+      : {
+          left: win.x,
+          top: win.y,
+          width: win.width,
+          height: win.height,
+          zIndex: win.zIndex,
+        }),
+    ...(geniePhase !== 'idle'
+      ? ({
+          '--gx': `${genieVector.gx}px`,
+          '--gy': `${genieVector.gy}px`,
+        } as React.CSSProperties)
+      : {}),
+  };
 
   return (
     <section
-      className={`float-win${isActive ? ' active' : ''}${win.maximized ? ' maximized' : ''}`}
+      ref={winRef}
+      className={`float-win${isActive ? ' active' : ''}${win.maximized ? ' maximized' : ''}${geniePhase === 'minimizing' ? ' genie-minimizing' : ''}${geniePhase === 'restoring' ? ' genie-restoring' : ''}`}
       style={style}
+      onAnimationEnd={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (geniePhase === 'minimizing') {
+          setGeniePhase('idle');
+          onMinimize(win.id);
+        } else if (geniePhase === 'restoring') {
+          setGeniePhase('idle');
+        }
+      }}
       onPointerDown={() => onFocus(win.id)}
       aria-label={win.title}
     >
@@ -246,8 +308,8 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
           <button
             type="button"
             className="float-win-btn"
-            onClick={() => onMinimize(win.id)}
-            title="Minimize to Workspace Dock"
+            onClick={handleGenieMinimize}
+            title="Minimize to Workspace Dock (Genie)"
           >
             <Minus size={12.5} />
           </button>

@@ -282,7 +282,7 @@ export async function recordWorkspaceActivity(params: {
 
 export function extractMentionsFromText(text: string): string[] {
   const found = new Set<string>();
-  const re = /@([A-Za-z][A-Za-z0-9._-]*(?:\s[A-Za-z][A-Za-z0-9._-]*)?)/g;
+  const re = /@([A-Za-z][A-Za-z0-9._-]*(?:\s[A-Z][A-Za-z0-9._-]*)?)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     found.add(m[1].trim());

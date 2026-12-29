@@ -59,7 +59,7 @@ function formatRelativeTime(iso: string): string {
 }
 
 function renderBodyWithMentions(text: string): React.ReactNode {
-  const parts = text.split(/(@[A-Za-z][A-Za-z0-9._-]*(?:\s[A-Za-z][A-Za-z0-9._-]*)?)/g);
+  const parts = text.split(/(@[A-Za-z][A-Za-z0-9._-]*(?:\s[A-Z][A-Za-z0-9._-]*)?)/g);
   return parts.map((part, idx) =>
     part.startsWith('@') ? (
       <span key={idx} className="comment-mention-chip">

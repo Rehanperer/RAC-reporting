@@ -9143,6 +9143,660 @@ textarea {
   margin-top: 11px;
 }
 
+/* ==========================================================================
+   60FPS GPU MOTION SUITE: EDGE GLOW, ARC PATHS, SQUASH & STRETCH, TEXT MORPH,
+   STAGGER, GENIE EFFECT, ICON-TO-SEARCH, RING-TO-CHECKBOX & SLIDING PILL
+   ========================================================================== */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* 1. EDGE GLOW (Border-masked pointer illumination — zero clipping & zero layout reflow) */
+.card,
+.rp-card,
+.sdg-automap-panel,
+.share-modal {
+  --mx: -999px;
+  --my: -999px;
+  isolation: isolate;
+}
+
+.card,
+.sdg-automap-panel,
+.share-modal {
+  position: relative;
+}
+
+.card::before,
+.rp-card::before,
+.sdg-automap-panel::before,
+.share-modal::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: radial-gradient(
+    260px circle at var(--mx) var(--my),
+    rgba(96, 165, 250, 0.72),
+    rgba(139, 92, 246, 0.36) 38%,
+    rgba(212, 19, 103, 0.22) 60%,
+    transparent 76%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity 200ms ease;
+  pointer-events: none;
+  z-index: 2;
+  contain: paint;
+}
+
+[data-theme='light'] .card::before,
+[data-theme='light'] .rp-card::before,
+[data-theme='light'] .sdg-automap-panel::before,
+[data-theme='light'] .share-modal::before {
+  background: radial-gradient(
+    240px circle at var(--mx) var(--my),
+    rgba(37, 99, 235, 0.65),
+    rgba(124, 58, 237, 0.32) 40%,
+    rgba(212, 19, 103, 0.18) 62%,
+    transparent 76%
+  );
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .card:hover::before,
+  .rp-card:hover::before,
+  .sdg-automap-panel:hover::before,
+  .share-modal:hover::before {
+    opacity: 1;
+  }
+}
+
+/* 2. ARC PATHS (Curved parabolic flight overlay + curved Export rocket arc) */
+.arc-flight-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9990;
+  overflow: hidden;
+}
+
+.arc-flight-x {
+  position: fixed;
+  will-change: transform;
+  animation: arcMoveX 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.arc-flight-y {
+  will-change: transform, opacity;
+  animation: arcMoveY 560ms cubic-bezier(0.45, 0.05, 0.55, 0.95) forwards;
+}
+
+.arc-flight-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+  transform: translate(-50%, -50%);
+}
+
+@keyframes arcMoveX {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(var(--dx, 180px), 0, 0);
+  }
+}
+
+@keyframes arcMoveY {
+  0% {
+    transform: translate3d(0, 0, 0) scale3d(0.85, 0.85, 1);
+    opacity: 0.95;
+  }
+  44% {
+    transform: translate3d(0, var(--arc-peak, -80px), 0) scale3d(1.12, 0.92, 1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, var(--dy, -20px), 0) scale3d(0.55, 0.55, 1);
+    opacity: 0;
+  }
+}
+
+/* Curved arc path upgrade for Export Rocket takeoff */
+.rocket-ship.launching {
+  animation: rocketArcLaunch 0.95s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+}
+
+@keyframes rocketArcLaunch {
+  0% {
+    transform: translate3d(-44px, 34px, 0) rotate(-32deg) scale3d(1.08, 0.9, 1);
+    opacity: 0.25;
+  }
+  38% {
+    transform: translate3d(-12px, -18px, 0) rotate(-14deg) scale3d(0.95, 1.07, 1);
+    opacity: 1;
+  }
+  74% {
+    transform: translate3d(10px, -6px, 0) rotate(-4deg) scale3d(1.02, 0.98, 1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale3d(1, 1, 1);
+    opacity: 1;
+  }
+}
+
+/* 3. SQUASH & STRETCH (Area-preserving elastic tactile spring on press & pop) */
+.btn:active:not(:disabled),
+.mt-chip-btn:active:not(:disabled),
+.rp-next-btn:active,
+.rp-pct-pill:active,
+.min-dock-pill:active,
+.share-expiry-pill:active {
+  transform: scale3d(1.045, 0.945, 1) !important;
+}
+
+.btn-primary:hover:not(:disabled) {
+  animation: squashSettle 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nav-badge.pop-in {
+  animation: squashBadgePop 440ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+@keyframes squashSettle {
+  0% {
+    transform: translateY(-1px) scale3d(1, 1, 1);
+  }
+  40% {
+    transform: translateY(-1px) scale3d(1.03, 0.97, 1);
+  }
+  75% {
+    transform: translateY(-1px) scale3d(0.99, 1.015, 1);
+  }
+  100% {
+    transform: translateY(-1px) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes squashBadgePop {
+  0% {
+    transform: scale3d(0.45, 0.45, 1);
+    opacity: 0.3;
+  }
+  45% {
+    transform: scale3d(1.18, 0.86, 1);
+    opacity: 1;
+  }
+  72% {
+    transform: scale3d(0.93, 1.1, 1);
+  }
+  100% {
+    transform: scale3d(1, 1, 1);
+    opacity: 1;
+  }
+}
+
+/* 4. TEXT MORPH & ROLLING NUMERIC ODOMETER */
+.text-morph-stack {
+  display: inline-grid;
+  align-items: center;
+  vertical-align: middle;
+}
+
+.text-morph-item {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+}
+
+.text-morph-item.is-enter {
+  animation: textMorphIn 230ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.text-morph-item.is-exit {
+  animation: textMorphOut 210ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  pointer-events: none;
+}
+
+@keyframes textMorphIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale3d(0.96, 0.96, 1);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes textMorphOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+    filter: blur(0px);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale3d(0.96, 0.96, 1);
+    filter: blur(2px);
+  }
+}
+
+.odometer {
+  display: inline-flex;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.odometer-slot {
+  display: inline-block;
+  height: 1.2em;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.odometer-strip {
+  display: flex;
+  flex-direction: column;
+  transform: translate3d(0, calc(var(--digit, 0) * -10%), 0);
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.odometer-strip > span {
+  height: 1.2em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.odometer-char {
+  display: inline-flex;
+  align-items: center;
+  height: 1.2em;
+}
+
+/* 5. STAGGER (Capped GPU cascade — fast & crisp across sidebar, cards & comments) */
+.stagger-item {
+  animation: staggerSlideIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(min(var(--stagger-i, 0), 8) * 32ms);
+}
+
+.editor-content-surface .card {
+  animation: staggerSlideIn 290ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.editor-content-surface .card:nth-of-type(1) { animation-delay: 0ms; }
+.editor-content-surface .card:nth-of-type(2) { animation-delay: 36ms; }
+.editor-content-surface .card:nth-of-type(3) { animation-delay: 72ms; }
+.editor-content-surface .card:nth-of-type(4) { animation-delay: 108ms; }
+.editor-content-surface .card:nth-of-type(5) { animation-delay: 144ms; }
+.editor-content-surface .card:nth-of-type(n + 6) { animation-delay: 180ms; }
+
+@keyframes staggerSlideIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 9px, 0) scale3d(0.992, 0.992, 1);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+/* 6. GENIE EFFECT (macOS Dock-style tapered trapezoid warp for Floating Windows & Drawers) */
+.float-win.genie-minimizing {
+  transform-origin: bottom center;
+  pointer-events: none !important;
+  will-change: transform, clip-path, opacity;
+  animation: genieSuckOut 370ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.float-win.genie-restoring {
+  transform-origin: bottom center;
+  will-change: transform, clip-path, opacity;
+  animation: geniePopIn 380ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes genieSuckOut {
+  0% {
+    opacity: 1;
+    clip-path: polygon(0% 0%, 100% 0%, 100% 100%, 0% 100%);
+    transform: translate3d(0, 0, 0) perspective(680px) rotateX(0deg) scale3d(1, 1, 1);
+  }
+  45% {
+    opacity: 0.92;
+    clip-path: polygon(16% 0%, 84% 0%, 62% 100%, 38% 100%);
+    transform: translate3d(calc(var(--gx, 0px) * 0.42), calc(var(--gy, 220px) * 0.38), 0)
+      perspective(680px) rotateX(12deg) scale3d(0.62, 0.72, 1);
+  }
+  100% {
+    opacity: 0;
+    clip-path: polygon(38% 0%, 62% 0%, 52% 100%, 48% 100%);
+    transform: translate3d(var(--gx, 0px), var(--gy, 260px), 0)
+      perspective(680px) rotateX(18deg) scale3d(0.08, 0.05, 1);
+  }
+}
+
+@keyframes geniePopIn {
+  0% {
+    opacity: 0;
+    clip-path: polygon(38% 0%, 62% 0%, 52% 100%, 48% 100%);
+    transform: translate3d(var(--gx, 0px), var(--gy, 240px), 0)
+      perspective(680px) rotateX(16deg) scale3d(0.1, 0.06, 1);
+  }
+  55% {
+    opacity: 0.96;
+    clip-path: polygon(10% 0%, 90% 0%, 96% 100%, 4% 100%);
+    transform: translate3d(calc(var(--gx, 0px) * 0.12), calc(var(--gy, 240px) * 0.08), 0)
+      perspective(680px) rotateX(4deg) scale3d(1.015, 0.985, 1);
+  }
+  100% {
+    opacity: 1;
+    clip-path: polygon(0% 0%, 100% 0%, 100% 100%, 0% 100%);
+    transform: translate3d(0, 0, 0) perspective(680px) rotateX(0deg) scale3d(1, 1, 1);
+  }
+}
+
+/* Genie reveal for Comments Drawer */
+.comments-drawer {
+  transform-origin: top right;
+  animation: drawerGenieIn 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes drawerGenieIn {
+  0% {
+    opacity: 0;
+    clip-path: polygon(74% 0%, 100% 0%, 94% 24%, 64% 18%);
+    transform: translate3d(18px, -16px, 0) scale3d(0.84, 0.78, 1);
+  }
+  100% {
+    opacity: 1;
+    clip-path: polygon(0% 0%, 100% 0%, 100% 100%, 0% 100%);
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+/* 7. ICON TO SEARCH BAR (Clip-path pill morph — zero sibling reflow) */
+.icon-search-shell {
+  position: relative;
+  width: var(--search-w, 232px);
+  max-width: 100%;
+  height: 32px;
+  flex-shrink: 0;
+}
+
+.icon-search-pill {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  border-radius: 9999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subtle);
+  transition: clip-path 280ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease, background 180ms ease;
+}
+
+.icon-search-shell.align-left .icon-search-pill {
+  clip-path: inset(0 calc(100% - 32px) 0 0 round 9999px);
+}
+
+.icon-search-shell.align-right .icon-search-pill {
+  clip-path: inset(0 0 0 calc(100% - 32px) round 9999px);
+  flex-direction: row-reverse;
+}
+
+.icon-search-shell[data-open='true'] .icon-search-pill {
+  clip-path: inset(0 0 0 0 round 9999px);
+  border-color: var(--accent);
+  background: var(--bg-panel);
+}
+
+.icon-search-trigger {
+  width: 32px;
+  height: 30px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 140ms ease, transform 140ms ease;
+}
+
+.icon-search-trigger:hover {
+  color: var(--accent);
+  transform: scale3d(1.08, 1.08, 1);
+}
+
+.icon-search-shell[data-open='true'] .icon-search-trigger {
+  color: var(--accent);
+}
+
+.icon-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  padding: 0 4px 0 2px;
+  opacity: 0;
+  transform: translate3d(-6px, 0, 0);
+  transition: opacity 160ms ease 50ms, transform 220ms cubic-bezier(0.22, 1, 0.36, 1) 40ms;
+}
+
+.icon-search-shell.align-right .icon-search-input {
+  padding: 0 2px 0 10px;
+  transform: translate3d(6px, 0, 0);
+}
+
+.icon-search-shell[data-open='true'] .icon-search-input {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.icon-search-clear {
+  width: 26px;
+  height: 26px;
+  margin-right: 3px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.icon-search-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* 8. RING TO CHECKBOX (Hollow circle -> rounded square + animated SVG stroke tick) */
+.ring-cb-root {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.ring-cb-root.disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ring-cb-visual {
+  width: 19px;
+  height: 19px;
+  border-radius: 9999px;
+  border: 1.8px solid var(--border-strong);
+  background: transparent;
+  display: grid;
+  place-items: center;
+  transform: scale3d(1, 1, 1);
+  transition:
+    border-radius 200ms cubic-bezier(0.22, 1, 0.36, 1) 55ms,
+    background-color 160ms ease 55ms,
+    border-color 160ms ease 55ms,
+    transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.ring-cb-root:hover:not(.disabled) .ring-cb-visual {
+  border-color: var(--accent);
+}
+
+.ring-cb-svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+.ring-cb-tick {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 2.35;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 175ms cubic-bezier(0.22, 1, 0.36, 1) 0ms;
+}
+
+.ring-cb-root input:checked + .ring-cb-visual {
+  border-radius: 5.5px;
+  background: linear-gradient(135deg, #2b83f6, #7c3aed);
+  border-color: transparent;
+  transform: scale3d(1.06, 0.94, 1);
+  animation: ringCbSquash 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition-delay: 0ms;
+}
+
+.ring-cb-root input:checked + .ring-cb-visual .ring-cb-tick {
+  stroke-dashoffset: 0;
+  transition-delay: 85ms;
+}
+
+.ring-cb-root input:focus-visible + .ring-cb-visual {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@keyframes ringCbSquash {
+  0% { transform: scale3d(0.88, 1.12, 1); }
+  50% { transform: scale3d(1.1, 0.92, 1); }
+  100% { transform: scale3d(1, 1, 1); }
+}
+
+/* BONUS #1: SLIDING SEGMENTED INDICATOR PILL (Data Entry | Design Mode & Live | DOCX | Word) */
+.segmented.segmented-sliding {
+  position: relative;
+  isolation: isolate;
+}
+
+.segmented.segmented-sliding > button {
+  position: relative;
+  z-index: 2;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.segmented-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  z-index: 1;
+  border-radius: 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+/* BONUS #2: GPU SPECULAR GLINT SWEEP ON EXPORT CTA & AI PILL (Hover-only, zero idle CPU) */
+.btn-export-cta,
+.btn-ai-copilot {
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-export-cta::after,
+.btn-ai-copilot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 25%, rgba(255, 255, 255, 0.28) 50%, transparent 75%);
+  transform: translate3d(-120%, 0, 0);
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn-export-cta:hover:not(:disabled)::after,
+  .btn-ai-copilot:hover::after {
+    transition: transform 540ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform: translate3d(130%, 0, 0);
+  }
+}
+
+/* BONUS #3: CONFIRMATION PING RING */
+.btn-ping-pulse {
+  position: relative;
+}
+
+.btn-ping-pulse::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  border: 2px solid var(--success);
+  pointer-events: none;
+  animation: confirmPing 460ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes confirmPing {
+  0% {
+    transform: scale3d(1, 1, 1);
+    opacity: 0.8;
+  }
+  100% {
+    transform: scale3d(1.22, 1.38, 1);
+    opacity: 0;
+  }
+}
+
 /* Respect OS accessibility preference */
 @media (prefers-reduced-motion: reduce) {
   *,

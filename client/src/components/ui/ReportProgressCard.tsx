@@ -12,6 +12,7 @@ import {
 import type { AuditSummary, ReportTotals } from '../../../../shared/types';
 import type { SectionId } from '../form/FormSections';
 import { CelebrationBurst } from './MotionEffects';
+import { RollingNumber, useEdgeGlow } from './MotionPrimitives';
 
 interface ReportProgressCardProps {
   audit: AuditSummary;
@@ -43,6 +44,7 @@ export const ReportProgressCard: React.FC<ReportProgressCardProps> = React.memo(
     // Trigger lightweight CSS celebration burst once when crossing into 100%
     const prevCompleteRef = useRef<boolean>(isComplete);
     const [burstKey, setBurstKey] = useState<number>(0);
+    const edgeGlow = useEdgeGlow<HTMLDivElement>();
 
     useEffect(() => {
       if (isComplete && !prevCompleteRef.current) {
@@ -65,7 +67,14 @@ export const ReportProgressCard: React.FC<ReportProgressCardProps> = React.memo(
           : 'start';
 
     return (
-      <div className={`rp-card ${barTone}`}>
+      <div
+        ref={edgeGlow.ref}
+        className={`rp-card ${barTone}`}
+        data-arc-target="rp-progress"
+        onPointerEnter={edgeGlow.onPointerEnter}
+        onPointerMove={edgeGlow.onPointerMove}
+        onPointerLeave={edgeGlow.onPointerLeave}
+      >
         {burstKey > 0 && <CelebrationBurst triggerKey={burstKey} />}
 
         <div className="rp-top-row">
@@ -91,7 +100,7 @@ export const ReportProgressCard: React.FC<ReportProgressCardProps> = React.memo(
             title="View Audit checklist"
           >
             {isComplete && <Sparkles size={11} />}
-            <span>{pct}%</span>
+            <RollingNumber value={pct} suffix="%" />
           </button>
         </div>
 
@@ -149,31 +158,23 @@ export const ReportProgressCard: React.FC<ReportProgressCardProps> = React.memo(
           )}
         </div>
 
-        {/* Compact Live Reporting Stat Pills */}
+        {/* Compact Live Reporting Stat Pills (Odometer Digits + Arc Path Landing Targets) */}
         <div className="rp-stats-grid" aria-label="Live report metrics">
-          <div className="rp-stat" title="Total Participants">
+          <div className="rp-stat" data-arc-target="rp-participants" title="Total Participants">
             <Users size={11.5} className="rp-stat-ico blue" />
-            <span key={`p-${totals.totalParticipants}`} className="rp-stat-num">
-              {totals.totalParticipants}
-            </span>
+            <RollingNumber value={totals.totalParticipants} className="rp-stat-num" />
           </div>
-          <div className="rp-stat" title="Total Volunteer Hours">
+          <div className="rp-stat" data-arc-target="rp-hours" title="Total Volunteer Hours">
             <Clock size={11.5} className="rp-stat-ico violet" />
-            <span key={`h-${totals.totalVolunteerHours}`} className="rp-stat-num">
-              {totals.totalVolunteerHours}h
-            </span>
+            <RollingNumber value={totals.totalVolunteerHours} suffix="h" className="rp-stat-num" />
           </div>
-          <div className="rp-stat" title="SDGs Selected">
+          <div className="rp-stat" data-arc-target="rp-sdgs" title="SDGs Selected">
             <Globe size={11.5} className="rp-stat-ico rose" />
-            <span key={`s-${totals.sdgsMetCount}`} className="rp-stat-num">
-              {totals.sdgsMetCount}
-            </span>
+            <RollingNumber value={totals.sdgsMetCount} className="rp-stat-num" />
           </div>
-          <div className="rp-stat" title="Photographs Added">
+          <div className="rp-stat" data-arc-target="rp-photos" title="Photographs Added">
             <Camera size={11.5} className="rp-stat-ico emerald" />
-            <span key={`ph-${photosCount}`} className="rp-stat-num">
-              {photosCount}
-            </span>
+            <RollingNumber value={photosCount} className="rp-stat-num" />
           </div>
         </div>
       </div>

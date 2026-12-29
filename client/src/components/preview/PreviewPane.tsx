@@ -26,6 +26,7 @@ import {
 } from '../../api/cloud';
 import type { SectionId } from '../form/FormSections';
 import { RichTextView } from '../ui/RichTextEditor';
+import { SlidingSegmented } from '../ui/MotionPrimitives';
 
 interface PreviewPaneProps {
   report: ReportData;
@@ -575,7 +576,7 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
     >
       <div className="preview-toolbar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-          <div className="segmented">
+          <SlidingSegmented activeKey={`${mode}-${allowWordViewer ? 'w' : 'nw'}`}>
             <button
               type="button"
               className={mode === 'live' ? 'active' : ''}
@@ -602,7 +603,7 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
                 Word
               </button>
             )}
-          </div>
+          </SlidingSegmented>
           <div style={{ position: 'relative' }}>
             <button
               type="button"

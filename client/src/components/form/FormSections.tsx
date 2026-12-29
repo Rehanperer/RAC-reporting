@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Trash2, RotateCcw, Users, AlertTriangle, Search, FileSpreadsheet, Sparkles, Check, X } from 'lucide-react';
+import { Plus, Trash2, RotateCcw, Users, AlertTriangle, FileSpreadsheet, Sparkles, Check, X } from 'lucide-react';
 import {
   computeReportTotals,
   parseNumericValue,
@@ -18,6 +18,13 @@ import { heuristicAutoMapSdgsAndRotary } from '../../../../shared/sdgMapper';
 import type { BulkTableTarget } from '../../../../shared/bulkImport';
 import { RichTextEditor } from '../ui/RichTextEditor';
 import { LockControlsBar } from '../collab/LockControlsBar';
+import {
+  IconToSearchBar,
+  RingCheckbox,
+  TextMorph,
+  launchArcBadge,
+  useEdgeGlow,
+} from '../ui/MotionPrimitives';
 
 export type SectionId =
   | 'cover'
@@ -88,6 +95,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
   const [autoMapError, setAutoMapError] = useState<string | null>(null);
   const [checkedSdgs, setCheckedSdgs] = useState<Record<number, boolean>>({});
   const [checkedRotary, setCheckedRotary] = useState<Record<string, boolean>>({});
+  const autoMapGlow = useEdgeGlow<HTMLDivElement>();
 
   const runSdgAndRotaryAutoMap = async () => {
     if (!metadata || autoMapLoading || isLocked) return;
@@ -171,12 +179,21 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
     }
   };
 
-  const applyAutoMappedSelections = () => {
+  const applyAutoMappedSelections = (triggerEl?: HTMLElement | null) => {
     if (!autoMapResult || isLocked) return;
     const chosenSdgs = autoMapResult.sdgs.filter((s) => checkedSdgs[s.sdgNumber]);
     const chosenRotary = autoMapResult.rotaryFocusAreas
       .filter((r) => checkedRotary[r.value])
       .slice(0, 3);
+
+    if (chosenSdgs.length > 0) {
+      launchArcBadge({
+        fromEl: triggerEl,
+        toSelector: '[data-arc-target="rp-sdgs"]',
+        label: `+${chosenSdgs.length} SDG${chosenSdgs.length === 1 ? '' : 's'}`,
+        color: '#d41367',
+      });
+    }
 
     onChange((prev) => {
       const nextSdgs = { ...prev.sdgSelections };
@@ -629,7 +646,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
               title="Analyze your project description & objectives to recommend exact official SDG sub-goals & Rotary Focus Areas"
             >
               <Sparkles size={13.5} className={autoMapLoading ? 'anim-spin' : ''} />
-              <span>{autoMapLoading ? 'Analyzing...' : 'Auto-Map SDGs & Rotary'}</span>
+              <TextMorph text={autoMapLoading ? 'Analyzing...' : 'Auto-Map SDGs & Rotary'} />
             </button>
           </div>
           {autoMapError && (
@@ -639,7 +656,13 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
             </div>
           )}
           {autoMapResult && (
-            <div className="sdg-automap-panel">
+            <div
+              ref={autoMapGlow.ref}
+              className="sdg-automap-panel"
+              onPointerEnter={autoMapGlow.onPointerEnter}
+              onPointerMove={autoMapGlow.onPointerMove}
+              onPointerLeave={autoMapGlow.onPointerLeave}
+            >
               <div className="sdg-automap-head">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
                   <Sparkles size={14} style={{ color: '#8b5cf6' }} />
@@ -664,13 +687,17 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
               {autoMapResult.sdgs.length > 0 && (
                 <div className="sdg-automap-list">
                   <div className="sdg-automap-sublabel">UN Sustainable Development Goals</div>
-                  {autoMapResult.sdgs.map((s) => (
-                    <label key={s.sdgNumber} className="sdg-automap-item">
-                      <input
-                        type="checkbox"
+                  {autoMapResult.sdgs.map((s, idx) => (
+                    <label
+                      key={s.sdgNumber}
+                      className="sdg-automap-item stagger-item"
+                      style={{ '--stagger-i': idx } as React.CSSProperties}
+                    >
+                      <RingCheckbox
                         checked={Boolean(checkedSdgs[s.sdgNumber])}
-                        onChange={(e) =>
-                          setCheckedSdgs((prev) => ({ ...prev, [s.sdgNumber]: e.target.checked }))
+                        ariaLabel={`Select ${s.sdgLabel}`}
+                        onChange={(checked) =>
+                          setCheckedSdgs((prev) => ({ ...prev, [s.sdgNumber]: checked }))
                         }
                       />
                       <div style={{ minWidth: 0, flex: 1 }}>
@@ -689,13 +716,17 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
               {autoMapResult.rotaryFocusAreas.length > 0 && (
                 <div className="sdg-automap-list" style={{ marginTop: 10 }}>
                   <div className="sdg-automap-sublabel">Rotary Areas of Focus (Top {autoMapResult.rotaryFocusAreas.length})</div>
-                  {autoMapResult.rotaryFocusAreas.map((r) => (
-                    <label key={r.value} className="sdg-automap-item">
-                      <input
-                        type="checkbox"
+                  {autoMapResult.rotaryFocusAreas.map((r, idx) => (
+                    <label
+                      key={r.value}
+                      className="sdg-automap-item stagger-item"
+                      style={{ '--stagger-i': idx + autoMapResult.sdgs.length } as React.CSSProperties}
+                    >
+                      <RingCheckbox
                         checked={Boolean(checkedRotary[r.value])}
-                        onChange={(e) =>
-                          setCheckedRotary((prev) => ({ ...prev, [r.value]: e.target.checked }))
+                        ariaLabel={`Select ${r.value}`}
+                        onChange={(checked) =>
+                          setCheckedRotary((prev) => ({ ...prev, [r.value]: checked }))
                         }
                       />
                       <div style={{ minWidth: 0, flex: 1 }}>
@@ -713,7 +744,7 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  onClick={applyAutoMappedSelections}
+                  onClick={(e) => applyAutoMappedSelections(e.currentTarget)}
                   disabled={
                     Object.values(checkedSdgs).every((v) => !v) &&
                     Object.values(checkedRotary).every((v) => !v)
@@ -733,16 +764,14 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
             </div>
           )}
           <div className="sdg-filter-bar">
-            <div className="sdg-search-wrap">
-              <Search size={14} className="sdg-search-icon" />
-              <input
-                className="input sdg-search-input"
-                type="search"
-                placeholder="Search SDGs (e.g. Climate, Education, 13)..."
-                value={sdgQuery}
-                onChange={(e) => setSdgQuery(e.target.value)}
-              />
-            </div>
+            <IconToSearchBar
+              value={sdgQuery}
+              onChange={setSdgQuery}
+              placeholder="Search SDGs (e.g. Climate, 13)..."
+              ariaLabel="Search Sustainable Development Goals"
+              expandedWidth={268}
+              align="left"
+            />
             <button
               type="button"
               className={`btn btn-sm${sdgSelectedOnly ? ' btn-primary' : ''}`}
@@ -2128,13 +2157,13 @@ const FormSectionsInner: React.FC<FormSectionProps> = ({
               What needs to be included: project chairs, total participants, total volunteer hours, SDGs met, and a short overall description paragraph (auto-filled below; template checklist is removed on export by default).
             </p>
           </div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
-            <input
-              type="checkbox"
+          <label style={{ display: 'flex', alignItems: 'center', gap: 9, cursor: 'pointer', fontSize: 13 }}>
+            <RingCheckbox
               checked={report.annualSummary.keepInstructions}
-              onChange={(e) => updateSummary({ keepInstructions: e.target.checked })}
+              ariaLabel='Keep template "What needs to be included" instructions'
+              onChange={(checked) => updateSummary({ keepInstructions: checked })}
             />
-            Keep template "What needs to be included" instructions
+            <span>Keep template &quot;What needs to be included&quot; instructions</span>
           </label>
         </div>
 

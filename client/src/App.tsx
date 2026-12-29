@@ -184,6 +184,14 @@ import {
   type RocketLaunchState,
 } from './components/ui/MotionEffects';
 import { ReportProgressCard } from './components/ui/ReportProgressCard';
+import {
+  ArcFlightOverlay,
+  IconToSearchBar,
+  SlidingSegmented,
+  TextMorph,
+  launchArcBadge,
+  useDelegatedCardEdgeGlow,
+} from './components/ui/MotionPrimitives';
 
 const PreviewPane = lazy(() =>
   import('./components/preview/PreviewPane').then((m) => ({ default: m.PreviewPane }))
@@ -420,6 +428,8 @@ export const App: React.FC = () => {
   const [exporting, setExporting] = useState(false);
   const [rocketState, setRocketState] = useState<RocketLaunchState | null>(null);
   const [showReportsModal, setShowReportsModal] = useState(false);
+  const [reportsModalQuery, setReportsModalQuery] = useState('');
+  const editorCardGlow = useDelegatedCardEdgeGlow();
   const [showImportDocxModal, setShowImportDocxModal] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [shareToken, setShareToken] = useState<string | null>(() => extractShareTokenFromUrl());
@@ -2624,7 +2634,8 @@ export const App: React.FC = () => {
             }}
           />
         </Suspense>
-        {toast && <div className="toast">{toast}</div>}
+        <ArcFlightOverlay />
+      {toast && <div className="toast">{toast}</div>}
       </>
     );
   }
@@ -2647,7 +2658,8 @@ export const App: React.FC = () => {
             notify(`Welcome, ${nextSession.memberName || 'Member'}!`);
           }}
         />
-        {toast && <div className="toast">{toast}</div>}
+        <ArcFlightOverlay />
+      {toast && <div className="toast">{toast}</div>}
       </>
     );
   }
@@ -3183,7 +3195,6 @@ export const App: React.FC = () => {
           </div>
 
           <span
-            key={saveState}
             className={`pill-status${saveState === 'saved' ? ' just-saved' : ''}`}
             title={isCloudMode ? 'Autosynced to Shared Club Workspace (Neon)' : 'Autosaved locally in browser'}
           >
@@ -3201,13 +3212,17 @@ export const App: React.FC = () => {
               />
             )}
             <span className="hide-on-tight">
-              {saveState === 'saved'
-                ? isCloudMode
-                  ? 'Synced'
-                  : 'Saved'
-                : saveState === 'error'
-                  ? 'Conflict'
-                  : 'Saving...'}
+              <TextMorph
+                text={
+                  saveState === 'saved'
+                    ? isCloudMode
+                      ? 'Synced'
+                      : 'Saved'
+                    : saveState === 'error'
+                      ? 'Conflict'
+                      : 'Saving...'
+                }
+              />
             </span>
           </span>
 
@@ -3235,7 +3250,10 @@ export const App: React.FC = () => {
         </div>
 
         <div className="topbar-center">
-          <div className="segmented mode-segmented">
+          <SlidingSegmented
+            activeKey={`${appMode}-${activeReport.design.enabled ? 'on' : 'off'}`}
+            className="mode-segmented"
+          >
             <button
               type="button"
               className={appMode === 'data' ? 'active' : ''}
@@ -3254,7 +3272,7 @@ export const App: React.FC = () => {
             >
               <Palette size={13.5} /> Design Mode {activeReport.design.enabled ? '•' : ''}
             </button>
-          </div>
+          </SlidingSegmented>
         </div>
 
         <div className="topbar-right">
@@ -3538,7 +3556,7 @@ export const App: React.FC = () => {
             title="Export DOCX (Cmd/Ctrl + E)"
           >
             {exporting ? <Rocket size={15} /> : <Download size={15} />}
-            <span>{exporting ? 'Launching...' : 'Export DOCX'}</span>
+            <TextMorph text={exporting ? 'Launching...' : 'Export DOCX'} />
             {audit.mandatoryMissing + audit.qualityWarnings > 0 && (
               <span
                 style={{
@@ -3682,7 +3700,7 @@ export const App: React.FC = () => {
               {SIDEBAR_GROUPS.map((grp) => (
                 <div key={grp.id} className="sidebar-chapter-group">
                   <div className="sidebar-chapter-label">{grp.label}</div>
-                  {SECTIONS.filter((sec) => sec.group === grp.id).map((sec) => {
+                  {SECTIONS.filter((sec) => sec.group === grp.id).map((sec, idx) => {
                     const secIssues = audit.issues.filter(
                       (i) => i.sectionId === sec.id && (i.severity === 'mandatory' || i.severity === 'warning')
                     );
@@ -3691,7 +3709,11 @@ export const App: React.FC = () => {
                     const iconMeta = SECTION_ICONS[sec.id];
 
                     return (
-                      <div key={sec.id} className="nav-group">
+                      <div
+                        key={sec.id}
+                        className="nav-group stagger-item"
+                        style={{ '--stagger-i': idx } as React.CSSProperties}
+                      >
                         <div className={`nav-item-row ${activeSection === sec.id ? 'active' : ''}`}>
                           {hasSub ? (
                             <button
@@ -4013,6 +4035,7 @@ export const App: React.FC = () => {
                   key={activeSection}
                   className={`${isZenActive ? 'focus-mode-editor ' : ''}editor-content-surface section-enter`}
                   onPointerMove={(e) => {
+                    editorCardGlow.onPointerMove(e);
                     if (!isCloudMode) return;
                     const payload = computeAnchoredCursor(
                       e.currentTarget,
@@ -4023,6 +4046,7 @@ export const App: React.FC = () => {
                     );
                     if (payload) handleLocalCursorEvent(payload);
                   }}
+                  onPointerLeave={editorCardGlow.onPointerLeave}
                   onPointerDown={(e) => {
                     if (!isCloudMode) return;
                     const payload = computeAnchoredCursor(
@@ -4288,7 +4312,15 @@ export const App: React.FC = () => {
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <strong>{isCloudMode ? 'Shared Club Reports' : 'Saved Reports'} ({reports.length})</strong>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+                <IconToSearchBar
+                  value={reportsModalQuery}
+                  onChange={setReportsModalQuery}
+                  placeholder="Filter reports..."
+                  ariaLabel="Filter saved reports"
+                  expandedWidth={186}
+                  align="right"
+                />
                 {isCloudMode && (
                   <button
                     type="button"
@@ -4329,21 +4361,36 @@ export const App: React.FC = () => {
               </div>
             </div>
             <div className="modal-body">
-              {reports.map((r) => (
+              {reports
+                .filter((r) => {
+                  const q = reportsModalQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    (r.projectName || '').toLowerCase().includes(q) ||
+                    (r.title || '').toLowerCase().includes(q) ||
+                    (r.avenue || '').toLowerCase().includes(q) ||
+                    (r.projectDate || '').toLowerCase().includes(q)
+                  );
+                })
+                .map((r, rIdx) => (
                 <div
                   key={r.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
-                    gap: 8,
-                    padding: '10px 12px',
-                    borderRadius: 8,
-                    border: `1px solid ${r.id === activeReport.id ? 'var(--accent)' : 'var(--border)'}`,
-                    background: r.id === activeReport.id ? 'var(--bg-active)' : 'var(--bg-subtle)',
-                    marginBottom: 8,
-                  }}
+                  className="stagger-item"
+                  style={
+                    {
+                      '--stagger-i': rIdx,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: 8,
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      border: `1px solid ${r.id === activeReport.id ? 'var(--accent)' : 'var(--border)'}`,
+                      background: r.id === activeReport.id ? 'var(--bg-active)' : 'var(--bg-subtle)',
+                      marginBottom: 8,
+                    } as React.CSSProperties
+                  }
                 >
                   <div
                     style={{ cursor: 'pointer', flex: '1 1 180px', minWidth: 0 }}
@@ -4560,6 +4607,12 @@ export const App: React.FC = () => {
                 body,
               });
               setComments((prev) => [created, ...prev]);
+              launchArcBadge({
+                fromPoint: { x: window.innerWidth - 200, y: 240 },
+                toSelector: '[data-arc-target="rp-progress"]',
+                label: 'Note Posted',
+                color: '#2b83f6',
+              });
               notify('Posted review comment.');
             }}
             onReplyComment={async (thread, body) => {
@@ -4837,6 +4890,7 @@ export const App: React.FC = () => {
       )}
 
       <ExportRocketOverlay state={rocketState} />
+      <ArcFlightOverlay />
       {toast && <div className="toast">{toast}</div>}
     </div>
     {isPrinting && (

@@ -18,6 +18,7 @@ import {
   getActiveShareLink,
   revokeShareLink,
 } from '../../api/share';
+import { RingCheckbox, TextMorph, useEdgeGlow } from '../ui/MotionPrimitives';
 
 interface ShareLinkModalProps {
   open: boolean;
@@ -71,6 +72,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
   const [expiresInDays, setExpiresInDays] = useState(30);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const modalGlow = useEdgeGlow<HTMLDivElement>();
 
   useEffect(() => {
     if (!open || !isCloudMode || !reportId) return;
@@ -153,8 +155,12 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
+        ref={modalGlow.ref}
         className="modal share-modal"
         style={{ maxWidth: 540, width: '94vw' }}
+        onPointerEnter={modalGlow.onPointerEnter}
+        onPointerMove={modalGlow.onPointerMove}
+        onPointerLeave={modalGlow.onPointerLeave}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -224,12 +230,11 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
                           </div>
                         </div>
                       </div>
-                      <input
-                        type="checkbox"
+                      <RingCheckbox
                         checked={hideFinance}
                         disabled={saving}
-                        onChange={(e) => {
-                          const val = e.target.checked;
+                        ariaLabel="Hide Section 04 Finance from guests"
+                        onChange={(val) => {
                           setHideFinance(val);
                           if (share) {
                             void handleCreateOrUpdate(false, val, expiresInDays);
@@ -279,11 +284,11 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
                         />
                         <button
                           type="button"
-                          className="btn btn-primary btn-sm"
+                          className={`btn btn-primary btn-sm${copied ? ' btn-ping-pulse' : ''}`}
                           onClick={() => void handleCopy()}
                         >
                           {copied ? <Check size={14} /> : <Copy size={14} />}
-                          <span>{copied ? 'Copied' : 'Copy'}</span>
+                          <TextMorph text={copied ? 'Copied' : 'Copy'} />
                         </button>
                         <a
                           href={shareUrl}
