@@ -257,6 +257,54 @@ export async function uploadBlobToCloud(blob: Blob, fileName: string): Promise<s
   return result.url;
 }
 
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const MAX_OFFICE_VIEWER_BYTES = 9.8 * 1024 * 1024; // Microsoft Office Online viewer enforces 10 MB max for DOCX
+
+/**
+ * Uploads an ephemeral generated DOCX into `rac-previews/` on Vercel Blob so Microsoft's
+ * Word Web Viewer can render the exact exported pagination/typography inside the browser.
+ */
+export async function uploadPreviewDocxToCloud(docxBlob: Blob): Promise<string> {
+  if (!isBlobUploadEnabled()) {
+    throw new Error('Microsoft Word Exact Preview requires the hosted Cloud Workspace.');
+  }
+  if (docxBlob.size > MAX_OFFICE_VIEWER_BYTES) {
+    throw new Error(
+      `This DOCX is ${(docxBlob.size / (1024 * 1024)).toFixed(1)} MB, which exceeds Microsoft Word Web Viewer's 10 MB limit. Use the local DOCX preview tab or Export DOCX directly.`
+    );
+  }
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  const randHex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const pathname = `rac-previews/${randHex}.docx`;
+
+  const result = await upload(pathname, docxBlob, {
+    access: 'public',
+    handleUploadUrl: '/api/blob/upload',
+    contentType: DOCX_MIME,
+    headers: CSRF_HEADERS,
+  });
+
+  return result.url;
+}
+
+/**
+ * Immediately deletes a temporary `rac-previews/*.docx` preview blob (safe on tab unload with keepalive).
+ */
+export function deletePreviewDocxFromCloud(blobUrl: string, keepalive = false): void {
+  if (!blobUrl || !isBlobUploadEnabled()) return;
+  try {
+    void fetch(`/api/blob/upload?url=${encodeURIComponent(blobUrl)}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      keepalive,
+      headers: CSRF_HEADERS,
+    }).catch(() => {});
+  } catch {
+    // ignore cleanup failures (15-min server sweep handles orphans)
+  }
+}
+
 /**
  * Pure-JS base64 data URL -> Blob decoder (avoids fetch(data:...) so strict CSP connect-src stays intact).
  */

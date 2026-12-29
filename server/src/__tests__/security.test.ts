@@ -19,6 +19,7 @@ import {
   sanitizePublicUrl,
 } from '../../../shared/shareSecurity.js';
 import { decryptShareToken, encryptShareToken, hashShareToken } from '../../../api/share.js';
+import { isDeletablePreviewBlobUrl } from '../../../api/blob/upload.js';
 import { createEmptyReport } from '../../../shared/types.js';
 
 describe('Club Workspace Security Controls', () => {
@@ -219,5 +220,35 @@ describe('Club Workspace Security Controls', () => {
     expect(fullPreview.hideFinance).toBe(false);
     expect(fullPreview.incomes.length).toBe(1);
     expect(fullPreview.expenses.length).toBe(1);
+  });
+
+  it('strictly restricts preview blob deletion to ephemeral rac-previews/*.docx on Vercel Blob', () => {
+    expect(
+      isDeletablePreviewBlobUrl(
+        'https://abc123.public.blob.vercel-storage.com/rac-previews/0123456789abcdef01234567-xyz99.docx'
+      )
+    ).toBe(true);
+    // Must NEVER allow deleting permanent user photos in rac-media/
+    expect(
+      isDeletablePreviewBlobUrl(
+        'https://abc123.public.blob.vercel-storage.com/rac-media/photo-123.jpg'
+      )
+    ).toBe(false);
+    // Must reject path traversal, wrong protocol, and external hosts
+    expect(
+      isDeletablePreviewBlobUrl(
+        'https://abc123.public.blob.vercel-storage.com/rac-previews/../rac-media/secret.docx'
+      )
+    ).toBe(false);
+    expect(
+      isDeletablePreviewBlobUrl(
+        'http://abc123.public.blob.vercel-storage.com/rac-previews/0123456789abcdef01234567.docx'
+      )
+    ).toBe(false);
+    expect(
+      isDeletablePreviewBlobUrl(
+        'https://evil.example/rac-previews/0123456789abcdef01234567.docx'
+      )
+    ).toBe(false);
   });
 });

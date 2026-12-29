@@ -303,6 +303,7 @@ export const SharedReportView: React.FC<SharedReportViewProps> = ({
               activeSection="cover"
               initialMode="live"
               allowExpand={false}
+              allowWordViewer={false}
             />
           </Suspense>
         </div>

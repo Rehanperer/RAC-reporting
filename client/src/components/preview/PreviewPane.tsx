@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ZoomIn,
   ZoomOut,
@@ -8,6 +8,8 @@ import {
   ChevronRight,
   Maximize2,
   Minimize2,
+  FileCheck2,
+  ExternalLink,
 } from 'lucide-react';
 import {
   computeReportTotals,
@@ -16,7 +18,12 @@ import {
   type TemplateMetadata,
 } from '../../../../shared/types';
 import { hasRichContent, richTextToPlainText } from '../../../../shared/richText';
-import { renderAccuratePreview, type PreviewRenderResponse } from '../../api/client';
+import { exportDocxFile, renderAccuratePreview, type PreviewRenderResponse } from '../../api/client';
+import {
+  deletePreviewDocxFromCloud,
+  isBlobUploadEnabled,
+  uploadPreviewDocxToCloud,
+} from '../../api/cloud';
 import type { SectionId } from '../form/FormSections';
 import { RichTextView } from '../ui/RichTextEditor';
 
@@ -27,10 +34,11 @@ interface PreviewPaneProps {
   widthPx?: number;
   initialMode?: PreviewMode;
   allowExpand?: boolean;
+  allowWordViewer?: boolean;
   toolbarExtra?: React.ReactNode;
 }
 
-type PreviewMode = 'live' | 'accurate';
+type PreviewMode = 'live' | 'accurate' | 'word';
 
 const LIVE_PAGE_LABELS: Array<{ section: SectionId; title: string }> = [
   { section: 'cover', title: 'Cover Page' },
@@ -107,6 +115,7 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
   widthPx,
   initialMode = 'live',
   allowExpand = true,
+  allowWordViewer = true,
   toolbarExtra,
 }) => {
   const [mode, setMode] = useState<PreviewMode>(initialMode);
@@ -120,10 +129,99 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
   const [showInfoTip, setShowInfoTip] = useState(false);
   const [expandedModal, setExpandedModal] = useState(false);
 
+  // Exact Microsoft Word Web Viewer state (temporary auto-purging Vercel Blob)
+  const [wordViewerUrl, setWordViewerUrl] = useState<string | null>(null);
+  const [wordLoading, setWordLoading] = useState(false);
+  const [wordIframeLoaded, setWordIframeLoaded] = useState(false);
+  const [wordError, setWordError] = useState<string | null>(null);
+  const [wordIsStale, setWordIsStale] = useState(false);
+  const wordBlobUrlRef = useRef<string | null>(null);
+  const wordRenderedReportRef = useRef<ReportData | null>(null);
+  const wordRenderedReportIdRef = useRef<string | null>(null);
+  const wordSeqRef = useRef<number>(0);
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const docxHostRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<number | null>(null);
   const programmaticScrollRef = useRef<number>(0);
+
+  const triggerWordExactRender = useCallback(async (targetReport: ReportData) => {
+    const seq = ++wordSeqRef.current;
+    setWordLoading(true);
+    setWordError(null);
+    setWordIframeLoaded(false);
+
+    if (!isBlobUploadEnabled()) {
+      setWordLoading(false);
+      setWordError('CLOUD_REQUIRED');
+      return;
+    }
+
+    try {
+      const docxBlob = await exportDocxFile(targetReport);
+      if (seq !== wordSeqRef.current) return;
+      const newBlobUrl = await uploadPreviewDocxToCloud(docxBlob);
+      if (seq !== wordSeqRef.current) {
+        deletePreviewDocxFromCloud(newBlobUrl);
+        return;
+      }
+
+      const prevBlobUrl = wordBlobUrlRef.current;
+      wordBlobUrlRef.current = newBlobUrl;
+      wordRenderedReportRef.current = targetReport;
+      wordRenderedReportIdRef.current = targetReport.id;
+      setWordIsStale(false);
+      setWordViewerUrl(
+        `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(newBlobUrl)}&wdEmbedCode=0`
+      );
+
+      if (prevBlobUrl && prevBlobUrl !== newBlobUrl) {
+        deletePreviewDocxFromCloud(prevBlobUrl);
+      }
+    } catch (err) {
+      if (seq === wordSeqRef.current) {
+        setWordError((err as Error).message || 'Could not generate Exact Word Preview.');
+      }
+    } finally {
+      if (seq === wordSeqRef.current) {
+        setWordLoading(false);
+      }
+    }
+  }, []);
+
+  // Automatically render when entering Word mode or switching to a different report
+  useEffect(() => {
+    if (mode !== 'word') return;
+    if (!wordRenderedReportRef.current || wordRenderedReportIdRef.current !== report.id) {
+      void triggerWordExactRender(report);
+    }
+  }, [mode, report, triggerWordExactRender]);
+
+  // Mark Word preview stale cleanly when user edits the same report (never spams uploads per keystroke)
+  useEffect(() => {
+    if (
+      wordRenderedReportRef.current &&
+      wordRenderedReportIdRef.current === report.id &&
+      wordRenderedReportRef.current !== report
+    ) {
+      setWordIsStale(true);
+    }
+  }, [report]);
+
+  // Clean up ephemeral preview blob when closing tab or unmounting viewer
+  useEffect(() => {
+    const cleanup = () => {
+      if (wordBlobUrlRef.current) {
+        deletePreviewDocxFromCloud(wordBlobUrlRef.current, true);
+        wordBlobUrlRef.current = null;
+      }
+    };
+    window.addEventListener('pagehide', cleanup);
+    return () => {
+      window.removeEventListener('pagehide', cleanup);
+      cleanup();
+    };
+  }, []);
 
   // Auto-fit preview zoom cleanly to the pane's actual width whenever resized
   useEffect(() => {
@@ -458,8 +556,10 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
 
   const disclaimerText =
     mode === 'live'
-      ? 'Instant approximate preview while typing. Switch to "Accurate DOCX" to inspect the real generated file; final pagination and Word typography can still differ slightly in Microsoft Word.'
-      : accurateData?.disclaimer || 'Generating accurate preview directly from the exported DOCX...';
+      ? 'Instant approximate preview while typing. Switch to "DOCX" for offline file inspection or "Word" for exact Microsoft Word page-by-page rendering.'
+      : mode === 'word'
+        ? 'Rendered directly by Microsoft Word Web Viewer from the exact exported .docx file. A temporary file is uploaded to private preview storage and automatically deleted when refreshed or closed.'
+        : accurateData?.disclaimer || 'Generating accurate preview directly from the exported DOCX...';
 
   const viewerContent = (
     <aside
@@ -480,6 +580,7 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
               type="button"
               className={mode === 'live' ? 'active' : ''}
               onClick={() => setMode('live')}
+              title="Instant approximate preview while typing"
             >
               Live
             </button>
@@ -487,9 +588,20 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
               type="button"
               className={mode === 'accurate' ? 'active' : ''}
               onClick={() => setMode('accurate')}
+              title="Fast offline/in-browser DOCX preview"
             >
-              Accurate DOCX
+              DOCX
             </button>
+            {allowWordViewer && (
+              <button
+                type="button"
+                className={mode === 'word' ? 'active' : ''}
+                onClick={() => setMode('word')}
+                title="Exact Microsoft Word rendering of the exported .docx file"
+              >
+                Word
+              </button>
+            )}
           </div>
           <div style={{ position: 'relative' }}>
             <button
@@ -503,7 +615,11 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
             {showInfoTip && (
               <div className="preview-info-popover" role="note">
                 <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 4 }}>
-                  {mode === 'live' ? 'Instant Live Preview' : 'Accurate DOCX Preview'}
+                  {mode === 'live'
+                    ? 'Instant Live Preview'
+                    : mode === 'word'
+                      ? 'Exact Microsoft Word Preview'
+                      : 'Local DOCX Preview'}
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
                   {disclaimerText}
@@ -514,87 +630,115 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
-          {mode === 'accurate' && (
-            <button
-              type="button"
-              className="btn btn-sm btn-icon"
-              title="Re-render from generated DOCX"
-              onClick={() => void triggerAccurateRender()}
-              disabled={loadingAccurate}
-            >
-              <RefreshCw size={13.5} className={loadingAccurate ? 'anim-spin' : ''} />
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn btn-sm btn-icon"
-            onClick={() => scrollToPage(currentPage - 1)}
-            disabled={currentPage <= 1}
-            title="Previous page"
-          >
-            <ChevronLeft size={14} />
-          </button>
-          {mode === 'live' ? (
-            <select
-              className="preview-page-select"
-              value={currentPage}
-              onChange={(e) => scrollToPage(Number(e.target.value))}
-              title="Jump to page"
-            >
-              {LIVE_PAGE_LABELS.map((p, idx) => (
-                <option key={p.section} value={idx + 1}>
-                  {idx + 1}/{totalLivePages} · {p.title}
-                </option>
-              ))}
-            </select>
+          {mode === 'word' ? (
+            <>
+              <button
+                type="button"
+                className={`btn btn-sm${wordIsStale ? ' btn-primary' : ''}`}
+                title="Regenerate and refresh Microsoft Word preview"
+                onClick={() => void triggerWordExactRender(report)}
+                disabled={wordLoading}
+              >
+                <RefreshCw size={13} className={wordLoading ? 'anim-spin' : ''} />
+                <span>{wordIsStale ? 'Update' : 'Refresh'}</span>
+              </button>
+              {wordViewerUrl && (
+                <a
+                  href={wordViewerUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-sm btn-icon"
+                  title="Open Exact Word preview in a new browser tab"
+                >
+                  <ExternalLink size={13.5} />
+                </a>
+              )}
+            </>
           ) : (
-            <span style={{ fontSize: 12, color: 'var(--text-secondary)', minWidth: 42, textAlign: 'center' }}>
-              {currentPage} / {totalPages}
-            </span>
+            <>
+              {mode === 'accurate' && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-icon"
+                  title="Re-render from generated DOCX"
+                  onClick={() => void triggerAccurateRender()}
+                  disabled={loadingAccurate}
+                >
+                  <RefreshCw size={13.5} className={loadingAccurate ? 'anim-spin' : ''} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm btn-icon"
+                onClick={() => scrollToPage(currentPage - 1)}
+                disabled={currentPage <= 1}
+                title="Previous page"
+              >
+                <ChevronLeft size={14} />
+              </button>
+              {mode === 'live' ? (
+                <select
+                  className="preview-page-select"
+                  value={currentPage}
+                  onChange={(e) => scrollToPage(Number(e.target.value))}
+                  title="Jump to page"
+                >
+                  {LIVE_PAGE_LABELS.map((p, idx) => (
+                    <option key={p.section} value={idx + 1}>
+                      {idx + 1}/{totalLivePages} · {p.title}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span style={{ fontSize: 12, color: 'var(--text-secondary)', minWidth: 42, textAlign: 'center' }}>
+                  {currentPage} / {totalPages}
+                </span>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm btn-icon"
+                onClick={() => scrollToPage(currentPage + 1)}
+                disabled={currentPage >= totalPages}
+                title="Next page"
+              >
+                <ChevronRight size={14} />
+              </button>
+
+              <span className="topbar-divider" style={{ height: 16, margin: '0 2px' }} />
+
+              <button
+                type="button"
+                className="btn btn-sm btn-icon"
+                onClick={() => {
+                  setAutoFit(false);
+                  setZoom((z) => Math.max(0.32, Math.round((z - 0.1) * 100) / 100));
+                }}
+                title="Zoom out"
+              >
+                <ZoomOut size={13.5} />
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm ${autoFit ? 'btn-primary' : ''}`}
+                style={{ padding: '3px 7px', minWidth: 42 }}
+                onClick={() => setAutoFit(true)}
+                title="Auto-fit page to viewer width"
+              >
+                {autoFit ? 'Fit' : `${Math.round(zoom * 100)}%`}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-icon"
+                onClick={() => {
+                  setAutoFit(false);
+                  setZoom((z) => Math.min(1.4, Math.round((z + 0.1) * 100) / 100));
+                }}
+                title="Zoom in"
+              >
+                <ZoomIn size={13.5} />
+              </button>
+            </>
           )}
-          <button
-            type="button"
-            className="btn btn-sm btn-icon"
-            onClick={() => scrollToPage(currentPage + 1)}
-            disabled={currentPage >= totalPages}
-            title="Next page"
-          >
-            <ChevronRight size={14} />
-          </button>
-
-          <span className="topbar-divider" style={{ height: 16, margin: '0 2px' }} />
-
-          <button
-            type="button"
-            className="btn btn-sm btn-icon"
-            onClick={() => {
-              setAutoFit(false);
-              setZoom((z) => Math.max(0.32, Math.round((z - 0.1) * 100) / 100));
-            }}
-            title="Zoom out"
-          >
-            <ZoomOut size={13.5} />
-          </button>
-          <button
-            type="button"
-            className={`btn btn-sm ${autoFit ? 'btn-primary' : ''}`}
-            style={{ padding: '3px 7px', minWidth: 42 }}
-            onClick={() => setAutoFit(true)}
-            title="Auto-fit page to viewer width"
-          >
-            {autoFit ? 'Fit' : `${Math.round(zoom * 100)}%`}
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-icon"
-            onClick={() => {
-              setAutoFit(false);
-              setZoom((z) => Math.min(1.4, Math.round((z + 0.1) * 100) / 100));
-            }}
-            title="Zoom in"
-          >
-            <ZoomIn size={13.5} />
-          </button>
           {allowExpand && (
             <button
               type="button"
@@ -609,6 +753,86 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
         </div>
       </div>
 
+      {mode === 'word' ? (
+        <div className="word-exact-container">
+          {wordIsStale && !wordLoading && wordViewerUrl && (
+            <div className="word-exact-stale-bar">
+              <span>Report edited since last Word render.</span>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => void triggerWordExactRender(report)}
+              >
+                <RefreshCw size={12.5} />
+                <span>Update Word Preview</span>
+              </button>
+            </div>
+          )}
+
+          {wordError === 'CLOUD_REQUIRED' ? (
+            <div className="word-exact-empty">
+              <FileCheck2 size={28} style={{ color: 'var(--accent)' }} />
+              <div style={{ fontWeight: 700, fontSize: 14.5 }}>
+                Exact Microsoft Word Preview requires Cloud Workspace
+              </div>
+              <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-secondary)', maxWidth: 360, lineHeight: 1.55 }}>
+                This mode renders your exact exported <code>.docx</code> using Microsoft Word&apos;s engine via temporary Vercel Blob storage. In offline/local mode, use the built-in <strong>DOCX</strong> tab.
+              </p>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setMode('accurate')}>
+                Switch to Local DOCX Preview
+              </button>
+            </div>
+          ) : wordError ? (
+            <div className="word-exact-empty">
+              <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--danger)' }}>
+                Could not load Exact Word Preview
+              </div>
+              <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-secondary)', maxWidth: 380, lineHeight: 1.5 }}>
+                {wordError}
+              </p>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => void triggerWordExactRender(report)}
+                >
+                  <RefreshCw size={13} />
+                  <span>Try Again</span>
+                </button>
+                <button type="button" className="btn btn-sm" onClick={() => setMode('accurate')}>
+                  Use Local DOCX
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="word-exact-frame-wrap">
+              {(wordLoading || (wordViewerUrl && !wordIframeLoaded)) && (
+                <div className="word-exact-loading-overlay">
+                  <RefreshCw size={20} className="anim-spin" style={{ color: 'var(--accent)' }} />
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>
+                    {wordLoading
+                      ? 'Building exact exported .docx...'
+                      : 'Rendering inside Microsoft Word engine...'}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    Byte-for-byte identical to Export DOCX · Auto-cleaned after preview
+                  </div>
+                </div>
+              )}
+              {wordViewerUrl && (
+                <iframe
+                  key={wordViewerUrl}
+                  src={wordViewerUrl}
+                  title="Exact Microsoft Word Preview"
+                  className="word-exact-iframe"
+                  referrerPolicy="no-referrer"
+                  onLoad={() => setWordIframeLoaded(true)}
+                />
+              )}
+            </div>
+          )}
+        </div>
+      ) : (
       <div className="preview-scroll preview-studio-canvas" ref={scrollRef}>
         {mode === 'accurate' ? (
           <div style={{ margin: '0 auto', display: 'flex', flexDirection: 'column', alignItems: 'center', flexShrink: 0 }}>
@@ -1210,6 +1434,7 @@ const PreviewPaneInner: React.FC<PreviewPaneProps> = ({
           </div>
         )}
       </div>
+      )}
     </aside>
   );
 
